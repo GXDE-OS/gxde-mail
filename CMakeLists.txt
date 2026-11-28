@@ -30,9 +30,17 @@ find_package(Qt6
     REQUIRED
 )
 
-add_executable(gxde_mail src/main.cc)
+add_executable(gxde_mail
+    src/main.cc
+    src/models/account_configuration/account_configuration.h
+    src/models/account_configuration/account_info.h
+        src/models/account_configuration/account_configuration.cc
+)
+
 target_link_libraries(gxde_mail
     Qt::Core
     Qt::Gui
     Qt::Widgets
 )
+
+target_include_directories(gxde_mail PUBLIC ./)
