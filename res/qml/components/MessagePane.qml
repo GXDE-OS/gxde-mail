@@ -175,6 +175,7 @@ Item {
         font.weight: Font.Bold
         color: MailStyle.text
         elide: Text.ElideRight
+        horizontalAlignment: Text.AlignLeft
       }
 
       Label {
@@ -202,8 +203,11 @@ Item {
       Layout.topMargin: 10
       Layout.bottomMargin: 6
       Layout.preferredHeight: 32
-      leftPadding: 32
-      rightPadding: clearButton.visible ? 30 : 10
+      // The search icon sits at the start, the clear button at the end.
+      readonly property real startPadding: 32
+      readonly property real endPadding: clearButton.visible ? 30 : 10
+      leftPadding: LayoutMirroring.enabled ? endPadding : startPadding
+      rightPadding: LayoutMirroring.enabled ? startPadding : endPadding
       font.pixelSize: 13
       color: MailStyle.text
       placeholderText: qsTr("Search subject or sender")
@@ -222,7 +226,8 @@ Item {
       }
 
       GXThemeIcon {
-        x: 11
+        anchors.left: parent.left
+        anchors.leftMargin: 11
         anchors.verticalCenter: parent.verticalCenter
         width: 14
         height: 14
@@ -371,6 +376,7 @@ Item {
                 font.weight: card.selected ? Font.DemiBold : Font.Medium
                 color: card.selected ? MailStyle.accent : MailStyle.text
                 elide: Text.ElideRight
+                horizontalAlignment: Text.AlignLeft
 
                 Behavior on color {
                   ColorAnimation { duration: 180 }
@@ -395,6 +401,7 @@ Item {
               font.italic: !card.subject
               color: card.subject ? MailStyle.secondaryText : MailStyle.tertiaryText
               elide: Text.ElideRight
+              horizontalAlignment: Text.AlignLeft
             }
           }
 

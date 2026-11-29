@@ -155,7 +155,7 @@ QString MailController::bodyHtml() const {
         "pre{white-space:pre-wrap;word-wrap:break-word;"
         "font-family:sans-serif;font-size:14px;}"
         "img{max-width:100%;height:auto;}"
-        "</style></head><body><pre>");
+        "</style></head><body><pre dir=\"auto\">");
     return prefix + body_.body.toHtmlEscaped() +
            QStringLiteral("</pre></body></html>");
   }
@@ -255,7 +255,7 @@ void MailController::loadMoreMessages() {
               return;
             }
             if (!result.error.isEmpty()) {
-              SetStatus(QStringLiteral("Could not load more: %1")
+              SetStatus(tr("Could not load more: %1")
                             .arg(result.error));
               return;
             }
@@ -330,8 +330,8 @@ void MailController::StartLoad(bool sync) {
   load_in_progress_ = true;
   syncing_ = sync;
   SetBusy(true);
-  SetStatus(sync ? QStringLiteral("Syncing...")
-                 : QStringLiteral("Loading cached mail..."));
+  SetStatus(sync ? tr("Syncing…")
+                 : tr("Loading cached mail…"));
 
   // Status lines from the worker go through the event loop.
   QPointer<MailController> self(this);
@@ -370,7 +370,7 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
     const std::function<void(const QString&)>& report) {
   std::vector<AccountEntry> entries;
 
-  report(QStringLiteral("Fetching GOA accounts..."));
+  report(tr("Fetching GOA accounts…"));
   utils::GoaAccountHandler goa_handler;
   const std::vector<models::AccountInfo> infos = goa_handler.FetchGOAAccounts();
 
@@ -389,7 +389,7 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
         !mailsync_binary.isEmpty() &&
         (oauth2 ? !info.account_path.isEmpty() : !info.password.isEmpty());
     if (sync && can_sync) {
-      report(QStringLiteral("Syncing %1...").arg(info.email));
+      report(tr("Syncing %1…").arg(info.email));
       QString sync_error;
       mailsync_handler.FetchReceivedMessages(info, &sync_error, cancel.get());
       if (!sync_error.isEmpty()) {
@@ -397,8 +397,8 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
       }
     } else if (sync) {
       entry.sync_error = mailsync_binary.isEmpty()
-                             ? QStringLiteral("mailsync binary not found")
-                             : QStringLiteral("credentials unavailable");
+                             ? tr("mailsync binary not found")
+                             : tr("credentials unavailable");
     }
 
     QString labels_error;
@@ -488,7 +488,7 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
     message_index_ = 0;
   }
 
-  SetStatus(first_error.isEmpty() ? QStringLiteral("Ready") : first_error);
+  SetStatus(first_error.isEmpty() ? tr("Ready") : first_error);
   SetBusy(false);
   emit accountsChanged();
   emit accountIndexChanged();
@@ -612,25 +612,25 @@ void MailController::LoadSelectedBody() {
     // MailSync is syncing this database; ApplyEntries() fetches the body
     // once it is done.
     body_fetch_pending_ = true;
-    body_.body = QStringLiteral("Waiting for the sync to finish...");
+    body_.body = tr("Waiting for the sync to finish…");
     emit selectedMessageChanged();
     return;
   }
   body_fetch_pending_ = false;
 
-  body_.body = QStringLiteral("Fetching message body...");
+  body_.body = tr("Fetching message body…");
   emit selectedMessageChanged();
 
   body_fetch_in_progress_ = true;
-  SetStatus(QStringLiteral("Fetching message body..."));
+  SetStatus(tr("Fetching message body…"));
 
   QString token_url;
   if (info.imap_auth_type == models::AuthType::kOauth2Auth) {
     if (info.account_path.isEmpty()) {
       body_fetch_in_progress_ = false;
-      SetStatus(QStringLiteral("Ready"));
+      SetStatus(tr("Ready"));
       body_.body =
-          QStringLiteral("GOA account has no D-Bus path for token refresh");
+          tr("GOA account has no D-Bus path for token refresh");
       emit selectedMessageChanged();
       return;
     }
@@ -645,8 +645,8 @@ void MailController::LoadSelectedBody() {
     if (!token_server_->Start(&server_error)) {
       token_server_.reset();
       body_fetch_in_progress_ = false;
-      SetStatus(QStringLiteral("Ready"));
-      body_.body = QStringLiteral("could not start the GOA token endpoint: %1")
+      SetStatus(tr("Ready"));
+      body_.body = tr("could not start the GOA token endpoint: %1")
                        .arg(server_error);
       emit selectedMessageChanged();
       return;
@@ -661,12 +661,12 @@ void MailController::LoadSelectedBody() {
             watcher->deleteLater();
             token_server_.reset();
             body_fetch_in_progress_ = false;
-            SetStatus(QStringLiteral("Ready"));
+            SetStatus(tr("Ready"));
 
             if (!result.error.isEmpty() || result.body.body.isEmpty()) {
               body_.body =
                   result.error.isEmpty()
-                      ? QStringLiteral("message body is not cached yet")
+                      ? tr("message body is not cached yet")
                       : result.error;
               body_.is_plaintext = true;
             } else {

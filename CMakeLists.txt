@@ -34,12 +34,39 @@ find_package(Qt6
       QuickControls2
       Sql
       WebEngineQuick
+      Widgets
     REQUIRED
+)
+
+set(ABSL_PROPAGATE_CXX_STD ON)
+set(ABSL_BUILD_TESTING OFF)
+set(ABSL_ENABLE_INSTALL OFF)
+add_subdirectory(lib/abseil-cpp EXCLUDE_FROM_ALL)
+
+# Translations: res/translations/translation.conf, read by TranslationLoader.
+add_library(gxde_mail_translation_loader STATIC
+    src/translation_loader/translation_loader.cc
+    src/translation_loader/translation_loader.h
+)
+target_include_directories(gxde_mail_translation_loader
+    PUBLIC ${PROJECT_SOURCE_DIR})
+set_target_properties(gxde_mail_translation_loader PROPERTIES AUTOMOC ON)
+target_link_libraries(gxde_mail_translation_loader
+    PUBLIC
+      Qt::Core
+      Qt::Gui
+      Qt::Widgets
+    PRIVATE
+      absl::check
+      absl::log
+      absl::str_format
+      absl::strings
 )
 
 add_executable(gxde_mail
     src/main.cc
     res/qml.qrc
+    res/translations.qrc
     src/controllers/mail_controller.cc
     src/controllers/mail_controller.h
     src/models/account_configuration/account_configuration.h
@@ -53,8 +80,6 @@ add_executable(gxde_mail
         src/utils/mailsync_handler/mailsync_handler.h
         src/utils/misc/misc.cc
         src/utils/misc/misc.h
-        src/translation_loader/translation_loader.cc
-        src/translation_loader/translation_loader.h
 )
 
 target_link_libraries(gxde_mail
@@ -68,6 +93,9 @@ target_link_libraries(gxde_mail
     Qt::QuickControls2
     Qt::Sql
     Qt::WebEngineQuick
+    gxde_mail_translation_loader
+    absl::log
+    absl::log_initialize
 )
 
 target_include_directories(gxde_mail PUBLIC ./)

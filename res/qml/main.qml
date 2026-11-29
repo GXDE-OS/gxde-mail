@@ -101,8 +101,7 @@ GXMainWindow {
     property: "pictureBackground"
     value: window.windowBackground.isSet
   }
-  aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts "
-                                + "and Mailspring Sync.")
+  aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
   aboutDialog.license: qsTr("GXDE Mail is released under the GPL-3.0.")
 
   Shortcut {
@@ -119,28 +118,46 @@ GXMainWindow {
   Item {
     anchors.fill: parent
 
+    // Right-to-left languages (QT_LAYOUT_DIRECTION in the translations) get
+    // the whole layout mirrored: the side bar on the right, and so on.
+    LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
+
     FolderPane {
       id: folderPane
 
+      anchors.left: parent.left
       anchors.top: parent.top
       anchors.bottom: parent.bottom
       width: MailStyle.sideBarWidth
     }
 
-    // The content card.  Only its rounded top left corner and its left and
-    // top edges show; the others run under the window frame.
+    // The content card.  Only its rounded top corner next to the side bar
+    // and the edges along the side bar and the title bar show; the others
+    // run under the window frame.
     Rectangle {
       id: card
 
-      x: folderPane.width
-      width: parent.width - x + 1
-      height: parent.height + 1
-      topLeftRadius: MailStyle.cardRadius
+      anchors.left: folderPane.right
+      anchors.right: parent.right
+      anchors.rightMargin: -1
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: -1
+      topLeftRadius: LayoutMirroring.enabled ? 0 : MailStyle.cardRadius
+      topRightRadius: LayoutMirroring.enabled ? MailStyle.cardRadius : 0
       color: MailStyle.content
       border.width: 1
       border.color: MailStyle.border
 
       SplitView {
+        // SplitView does not mirror: right to left, put the message list
+        // next to the side bar by moving the reader to the front.
+        Component.onCompleted: {
+          if (LayoutMirroring.enabled)
+            moveItem(1, 0)
+        }
+
         anchors.fill: parent
         anchors.leftMargin: 1
         anchors.topMargin: 1

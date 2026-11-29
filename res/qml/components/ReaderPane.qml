@@ -70,6 +70,7 @@ Item {
         font.weight: Font.Bold
         color: MailStyle.text
         elide: Text.ElideRight
+        horizontalAlignment: Text.AlignLeft
 
         HoverHandler {
           id: subjectHover
@@ -114,6 +115,7 @@ Item {
           font.weight: Font.DemiBold
           color: MailStyle.text
           elide: Text.ElideRight
+          horizontalAlignment: Text.AlignLeft
         }
 
         Label {
@@ -123,6 +125,7 @@ Item {
           font.pixelSize: 12
           color: MailStyle.tertiaryText
           elide: Text.ElideRight
+          horizontalAlignment: Text.AlignLeft
         }
       }
 

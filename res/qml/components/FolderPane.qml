@@ -230,7 +230,8 @@ Rectangle {
           }
 
           Rectangle {
-            x: MailStyle.rowMargin
+            anchors.left: parent.left
+            anchors.leftMargin: MailStyle.rowMargin
             anchors.verticalCenter: parent.verticalCenter
             width: 3
             height: 16
@@ -268,7 +269,8 @@ Rectangle {
           Label {
             id: groupHeader
 
-            x: 14
+            anchors.left: parent.left
+            anchors.leftMargin: 14
             visible: entry.startsGroup
             height: visible ? 52 : 0
             topPadding: 22
@@ -301,7 +303,9 @@ Rectangle {
             GXThemeIcon {
               id: folderIcon
 
-              x: 24 + 12 * (entry.modelData.system ? 0 : MailUtils.labelDepth(entry.label.path))
+              anchors.left: parent.left
+              anchors.leftMargin: 24 + 12 * (entry.modelData.system
+                                             ? 0 : MailUtils.labelDepth(entry.label.path))
               anchors.verticalCenter: parent.verticalCenter
               width: 16
               height: 16
@@ -326,6 +330,7 @@ Rectangle {
               font.weight: entry.checked ? Font.DemiBold : Font.Normal
               color: entry.checked ? MailStyle.accent : MailStyle.text
               elide: Text.ElideRight
+              horizontalAlignment: Text.AlignLeft
 
               Behavior on color {
                 ColorAnimation { duration: 180 }
@@ -441,6 +446,7 @@ Rectangle {
             font.weight: Font.DemiBold
             color: MailStyle.text
             elide: Text.ElideRight
+            horizontalAlignment: Text.AlignLeft
           }
 
           Label {
@@ -451,6 +457,7 @@ Rectangle {
             font.pixelSize: 11
             color: MailStyle.secondaryText
             elide: Text.ElideRight
+            horizontalAlignment: Text.AlignLeft
           }
         }
 

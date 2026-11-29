@@ -23,16 +23,28 @@
 #include <QUrl>
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
+#include "absl/log/initialize.h"
+
 #include "src/controllers/mail_controller.h"
+#include "src/translation_loader/translation_loader.h"
 
 int main(int argc, char* argv[]) {
+  absl::InitializeLog();
   QtWebEngineQuick::initialize();
   QGuiApplication app(argc, argv);
+
+  // Before anything asks for a translation, including the QML.
+  gxde::mail::TranslationLoader translator(
+      QStringLiteral(":/translations/translation.conf"),
+      gxde::mail::LanguageType::kEnUs);
+  QCoreApplication::installTranslator(&translator);
+
   // Keep the executable-derived application name and do not set an
   // organization name: QStandardPaths would then use
   // ~/.local/share/GXDE/gxde_mail instead of the existing
   // ~/.local/share/gxde_mail MailSync cache.
-  QGuiApplication::setApplicationDisplayName(QStringLiteral("GXDE Mail"));
+  QGuiApplication::setApplicationDisplayName(
+      QCoreApplication::translate("main", "GXDE Mail"));
 
   QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));

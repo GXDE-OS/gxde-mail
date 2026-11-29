@@ -21,6 +21,8 @@
 #include <atomic>
 #include <vector>
 
+#include <QCoreApplication>
+
 #include "src/models/account_configuration/account_info.h"
 
 namespace gxde {
@@ -52,6 +54,8 @@ struct MailsyncBody {
 };
 
 class MailsyncHandler {
+  Q_DECLARE_TR_FUNCTIONS(MailsyncHandler)
+
  public:
   explicit MailsyncHandler() = default;
 

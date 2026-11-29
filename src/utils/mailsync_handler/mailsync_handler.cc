@@ -340,7 +340,7 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
   const QString database_path = config_dir + QStringLiteral("/edgehill.db");
   if (!QFileInfo::exists(database_path)) {
     if (error != nullptr) {
-      *error = QStringLiteral("MailSync did not create a database");
+      *error = MailsyncHandler::tr("MailSync did not create a database");
     }
     return result;
   }
@@ -353,7 +353,7 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
     database.setDatabaseName(database_path);
     if (!database.open()) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not open the MailSync database: %1")
+        *error = MailsyncHandler::tr("could not open the MailSync database: %1")
                      .arg(database.lastError().text());
       }
     } else {
@@ -369,7 +369,7 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
       QSqlQuery message_query(database);
       if (!message_query.exec(QStringLiteral("SELECT data FROM Message"))) {
         if (error != nullptr) {
-          *error = QStringLiteral("could not read messages: %1")
+          *error = MailsyncHandler::tr("could not read messages: %1")
                        .arg(message_query.lastError().text());
         }
       } else {
@@ -432,7 +432,7 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
   const QString database_path = config_dir + QStringLiteral("/edgehill.db");
   if (!QFileInfo::exists(database_path)) {
     if (error != nullptr) {
-      *error = QStringLiteral("MailSync database not found; sync first");
+      *error = MailsyncHandler::tr("MailSync database not found; sync first");
     }
     return result;
   }
@@ -445,7 +445,7 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
     database.setDatabaseName(database_path);
     if (!database.open()) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not open the MailSync database: %1")
+        *error = MailsyncHandler::tr("could not open the MailSync database: %1")
                      .arg(database.lastError().text());
       }
     } else {
@@ -454,7 +454,7 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
               "SELECT id, path, role FROM Label ORDER BY path COLLATE "
               "NOCASE"))) {
         if (error != nullptr) {
-          *error = QStringLiteral("could not read labels: %1")
+          *error = MailsyncHandler::tr("could not read labels: %1")
                        .arg(label_query.lastError().text());
         }
       } else {
@@ -647,7 +647,7 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
   const QString database_path = config_dir + QStringLiteral("/edgehill.db");
   if (!QFileInfo::exists(database_path)) {
     if (error != nullptr) {
-      *error = QStringLiteral("MailSync database not found; sync first");
+      *error = MailsyncHandler::tr("MailSync database not found; sync first");
     }
     return result;
   }
@@ -660,7 +660,7 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
     database.setDatabaseName(database_path);
     if (!database.open()) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not open the MailSync database: %1")
+        *error = MailsyncHandler::tr("could not open the MailSync database: %1")
                      .arg(database.lastError().text());
       }
     } else {
@@ -671,12 +671,12 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
       query.addBindValue(message_id);
       if (!query.exec()) {
         if (error != nullptr) {
-          *error = QStringLiteral("could not read the message: %1")
+          *error = MailsyncHandler::tr("could not read the message: %1")
                        .arg(query.lastError().text());
         }
       } else if (!query.next()) {
         if (error != nullptr) {
-          *error = QStringLiteral("message not found");
+          *error = MailsyncHandler::tr("message not found");
         }
       } else {
         const QJsonObject model =
@@ -687,7 +687,7 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
         result.body = query.value(1).toString();
         if (result.body.isEmpty()) {
           if (error != nullptr) {
-            *error = QStringLiteral("message body is not cached yet");
+            *error = MailsyncHandler::tr("message body is not cached yet");
           }
         }
       }
@@ -709,7 +709,7 @@ std::vector<MailsyncLabel> MailsyncHandler::FetchLabelsWithMessages(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -727,7 +727,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -735,7 +735,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
   const QString database_path = config_dir + QStringLiteral("/edgehill.db");
   if (!QFileInfo::exists(database_path)) {
     if (error != nullptr) {
-      *error = QStringLiteral("MailSync database not found; sync first");
+      *error = tr("MailSync database not found; sync first");
     }
     return {};
   }
@@ -749,14 +749,14 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
     database.setDatabaseName(database_path);
     if (!database.open()) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not open the MailSync database: %1")
+        *error = tr("could not open the MailSync database: %1")
                      .arg(database.lastError().text());
       }
     } else {
       QSqlQuery query = CreateMessagePageQuery(database, label, limit, offset);
       if (!query.exec()) {
         if (error != nullptr) {
-          *error = QStringLiteral("could not read messages: %1")
+          *error = tr("could not read messages: %1")
                        .arg(query.lastError().text());
         }
       } else {
@@ -784,7 +784,7 @@ MailsyncBody MailsyncHandler::FetchMessageBody(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -801,7 +801,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -819,7 +819,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
   const QString binary = FindMailsyncBinary();
   if (binary.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral(
+      *error = tr(
           "mailsync binary not found; build lib/mailspring_sync or set "
           "MAILSYNC_BIN");
     }
@@ -827,7 +827,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
   }
   if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("GOA account has no IMAP or SMTP host");
+      *error = tr("GOA account has no IMAP or SMTP host");
     }
     return {};
   }
@@ -842,7 +842,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
   }
   if (!oauth2 && account.password.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("GOA did not return a password");
+      *error = tr("GOA did not return a password");
     }
     return {};
   }
@@ -861,7 +861,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
     QString server_error;
     if (!token_server->Start(&server_error)) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not start the GOA token endpoint: %1")
+        *error = tr("could not start the GOA token endpoint: %1")
                      .arg(server_error);
       }
       return {};
@@ -886,7 +886,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
              QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
   if (!sync.waitForStarted(kStartTimeoutMs)) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not start mailsync: %1")
+      *error = tr("could not start mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -898,7 +898,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
     sync.kill();
     sync.waitForFinished(kTerminateTimeoutMs);
     if (error != nullptr) {
-      *error = QStringLiteral("could not send the account to mailsync: %1")
+      *error = tr("could not send the account to mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -981,7 +981,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
       if (!service_error.isEmpty()) {
         *error = QStringLiteral("mailsync: %1").arg(service_error);
       } else {
-        *error = QStringLiteral("timed out fetching the message body");
+        *error = tr("timed out fetching the message body");
       }
     }
     return {};
@@ -999,7 +999,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -1016,7 +1016,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
   const QString binary = FindMailsyncBinary();
   if (binary.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral(
+      *error = tr(
           "mailsync binary not found; build lib/mailspring_sync or set "
           "MAILSYNC_BIN");
     }
@@ -1024,7 +1024,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
   }
   if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("GOA account has no IMAP or SMTP host");
+      *error = tr("GOA account has no IMAP or SMTP host");
     }
     return {};
   }
@@ -1032,13 +1032,13 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
   const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
   if (oauth2 && token_url.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("no OAuth2 token endpoint was provided");
+      *error = tr("no OAuth2 token endpoint was provided");
     }
     return {};
   }
   if (!oauth2 && account.password.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("GOA did not return a password");
+      *error = tr("GOA did not return a password");
     }
     return {};
   }
@@ -1063,7 +1063,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
              QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
   if (!sync.waitForStarted(kStartTimeoutMs)) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not start mailsync: %1")
+      *error = tr("could not start mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -1075,7 +1075,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
     sync.kill();
     sync.waitForFinished(kTerminateTimeoutMs);
     if (error != nullptr) {
-      *error = QStringLiteral("could not send the account to mailsync: %1")
+      *error = tr("could not send the account to mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -1156,7 +1156,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
       if (!service_error.isEmpty()) {
         *error = QStringLiteral("mailsync: %1").arg(service_error);
       } else {
-        *error = QStringLiteral("timed out fetching the message body");
+        *error = tr("timed out fetching the message body");
       }
     }
     return {};
@@ -1212,7 +1212,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
   const QString binary = FindMailsyncBinary();
   if (binary.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral(
+      *error = tr(
           "mailsync binary not found; build lib/mailspring_sync or set "
           "MAILSYNC_BIN");
     }
@@ -1221,7 +1221,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
 
   if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("GOA account has no IMAP or SMTP host");
+      *error = tr("GOA account has no IMAP or SMTP host");
     }
     return {};
   }
@@ -1229,7 +1229,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
   const QString config_dir = PrepareConfigDir(account);
   if (config_dir.isEmpty()) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not create the MailSync data directory");
+      *error = tr("could not create the MailSync data directory");
     }
     return {};
   }
@@ -1254,7 +1254,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
     QString server_error;
     if (!token_server->Start(&server_error)) {
       if (error != nullptr) {
-        *error = QStringLiteral("could not start the GOA token endpoint: %1")
+        *error = tr("could not start the GOA token endpoint: %1")
                      .arg(server_error);
       }
       return {};
@@ -1277,7 +1277,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
                                         QStringLiteral("migrate")});
   if (!migrate.waitForStarted(kStartTimeoutMs)) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not start mailsync: %1")
+      *error = tr("could not start mailsync: %1")
                    .arg(migrate.errorString());
     }
     return {};
@@ -1286,7 +1286,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
     migrate.kill();
     migrate.waitForFinished(kTerminateTimeoutMs);
     if (error != nullptr) {
-      *error = QStringLiteral("mailsync migrate timed out");
+      *error = tr("mailsync migrate timed out");
     }
     return {};
   }
@@ -1294,7 +1294,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
     const QString stderr_text =
         QString::fromUtf8(migrate.readAllStandardError()).trimmed();
     if (error != nullptr) {
-      *error = QStringLiteral("mailsync migrate failed: %1")
+      *error = tr("mailsync migrate failed: %1")
                    .arg(stderr_text.left(500));
     }
     return {};
@@ -1307,7 +1307,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
              QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
   if (!sync.waitForStarted(kStartTimeoutMs)) {
     if (error != nullptr) {
-      *error = QStringLiteral("could not start mailsync: %1")
+      *error = tr("could not start mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -1319,7 +1319,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
     sync.kill();
     sync.waitForFinished(kTerminateTimeoutMs);
     if (error != nullptr) {
-      *error = QStringLiteral("could not send the account to mailsync: %1")
+      *error = tr("could not send the account to mailsync: %1")
                    .arg(sync.errorString());
     }
     return {};
@@ -1378,7 +1378,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
     const QString stderr_text =
         QString::fromUtf8(sync.readAllStandardError()).trimmed();
     if (error != nullptr) {
-      *error = QStringLiteral("mailsync exited before syncing: %1")
+      *error = tr("mailsync exited before syncing: %1")
                    .arg(stderr_text.left(500));
     }
   }

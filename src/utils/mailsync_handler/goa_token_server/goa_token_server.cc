@@ -38,7 +38,20 @@ GoaTokenServer::GoaTokenServer(TokenProvider provider, QObject* parent)
           &GoaTokenServer::OnNewConnection);
 }
 
-GoaTokenServer::~GoaTokenServer() { server_.close(); }
+GoaTokenServer::~GoaTokenServer() {
+  server_.close();
+  // The sockets are children of server_, which buffers_ does not outlive:
+  // deleted with server_, they would report the disconnect to a slot that
+  // removes them from the destroyed buffers_.  That includes sockets already
+  // answered and out of buffers_ but still closing.  Delete them first,
+  // unheard.
+  const QList<QTcpSocket*> sockets =
+      server_.findChildren<QTcpSocket*>(Qt::FindDirectChildrenOnly);
+  for (QTcpSocket* socket : sockets) {
+    socket->disconnect(this);
+    delete socket;
+  }
+}
 
 bool GoaTokenServer::Start(QString* error) {
   if (!server_.listen(QHostAddress::LocalHost, 0)) {
