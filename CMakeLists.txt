@@ -53,6 +53,8 @@ add_executable(gxde_mail
         src/utils/mailsync_handler/mailsync_handler.h
         src/utils/misc/misc.cc
         src/utils/misc/misc.h
+        src/translation_loader/translation_loader.cc
+        src/translation_loader/translation_loader.h
 )
 
 target_link_libraries(gxde_mail

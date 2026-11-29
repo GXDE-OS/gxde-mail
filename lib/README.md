@@ -1,7 +1,6 @@
 ## Vendored Third Party Library Information
 
 ### Mailspring-Sync
-
 - **Upstream**: https://github.com/Foundry376/Mailspring-Sync.git
 - **License**: [GNU General Public License v3.0](./mailspring_sync/LICENSE.md)
 - **Upstream commit**: `e735c44bc1e92325aed8d54f77a86f0274460048`
@@ -76,4 +75,11 @@ following sequence was used in this workspace:
 The resulting binary is `lib/mailspring_sync/mailsync`. The app looks for it
 there, or at `MAILSYNC_BIN`.
 
-
+### Abseil
+- **Upstream**: https://github.com/abseil/abseil-cpp.git
+- **License**: Apache License 2.0, with a few public domain time zone files under `absl/time/internal/cctz`, please refer to [Abseil's own license file](./abseil-cpp/LICENSE).
+- **Tag**: `20260817.0` (LTS)
+- **Commit ID**: `2065f4ded0558c6f89fee67c8e5228feb4eb960e`
+- **Commit date**: Tue Aug 18 08:53:30 2026 -0400
+- **Checkout date**: Wed Nov 25 01:19:37 2026 -0600
+- **Modification**: The source code and documentations are vendored as-is.
