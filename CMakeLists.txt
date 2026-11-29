@@ -69,6 +69,8 @@ add_executable(gxde_mail
     res/translations.qrc
     src/controllers/mail_controller.cc
     src/controllers/mail_controller.h
+    src/controllers/message_editor.cc
+    src/controllers/message_editor.h
     src/models/account_configuration/account_configuration.h
     src/models/account_configuration/account_info.h
         src/models/account_configuration/account_configuration.cc

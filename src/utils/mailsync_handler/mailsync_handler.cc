@@ -717,6 +717,67 @@ std::vector<MailsyncLabel> MailsyncHandler::FetchLabelsWithMessages(
                                 error);
 }
 
+std::vector<MailsyncContact> MailsyncHandler::FetchContacts(
+    const models::AccountInfo& account, int limit, QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+  std::vector<MailsyncContact> result;
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = tr("could not create the MailSync data directory");
+    }
+    return result;
+  }
+  const QString database_path = config_dir + QStringLiteral("/edgehill.db");
+  if (!QFileInfo::exists(database_path)) {
+    if (error != nullptr) {
+      *error = tr("MailSync database not found; sync first");
+    }
+    return result;
+  }
+
+  const QString connection_name =
+      ThreadConnectionName(QStringLiteral("contacts_%1").arg(account.id));
+  {
+    QSqlDatabase database =
+        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
+    database.setDatabaseName(database_path);
+    database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+    if (!database.open()) {
+      if (error != nullptr) {
+        *error = tr("could not open the MailSync database: %1")
+                     .arg(database.lastError().text());
+      }
+    } else {
+      QSqlQuery query(database);
+      query.prepare(QStringLiteral(
+          "SELECT email, json_extract(data, '$.name'), refs FROM Contact "
+          "WHERE hidden = 0 AND email != '' "
+          "ORDER BY refs DESC LIMIT ?"));
+      query.addBindValue(limit);
+      if (!query.exec()) {
+        if (error != nullptr) {
+          *error = tr("could not read contacts: %1")
+                       .arg(query.lastError().text());
+        }
+      } else {
+        while (query.next()) {
+          MailsyncContact contact;
+          contact.email = query.value(0).toString();
+          contact.name = query.value(1).toString();
+          contact.refs = query.value(2).toInt();
+          result.push_back(std::move(contact));
+        }
+      }
+      database.close();
+    }
+  }
+  QSqlDatabase::removeDatabase(connection_name);
+  return result;
+}
+
 std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
     const models::AccountInfo& account, const MailsyncLabel& label, int offset,
     int limit, QString* error) {

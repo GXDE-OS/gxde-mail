@@ -20,7 +20,10 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
+#include <QFileInfo>
 #include <QFutureWatcher>
+#include <QLocale>
+#include <QMimeDatabase>
 #include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -36,6 +39,8 @@ namespace controllers {
 namespace {
 
 constexpr int kMaxMessagesPerLabel = 50;
+// Contacts offered when typing an address; the most used ones.
+constexpr int kMaxContacts = 5000;
 
 struct BodyFetchResult {
   utils::MailsyncBody body;
@@ -319,6 +324,50 @@ QVariantMap MailController::MessageToVariant(
   result.insert(
       QStringLiteral("dateText"),
       QDateTime::fromSecsSinceEpoch(message.date).toString(Qt::ISODate));
+  return result;
+}
+
+QVariantList MailController::contacts(int account_index) const {
+  QVariantList result;
+  if (account_index < 0 ||
+      account_index >= static_cast<int>(account_entries_.size())) {
+    return result;
+  }
+  utils::MailsyncHandler handler;
+  QString error;
+  const std::vector<utils::MailsyncContact> contacts = handler.FetchContacts(
+      account_entries_[account_index].info, kMaxContacts, &error);
+  if (!error.isEmpty()) {
+    qWarning().noquote() << "Could not read contacts:" << error;
+  }
+  result.reserve(static_cast<qsizetype>(contacts.size()));
+  for (const utils::MailsyncContact& contact : contacts) {
+    QVariantMap entry;
+    entry.insert(QStringLiteral("name"), contact.name);
+    entry.insert(QStringLiteral("email"), contact.email);
+    entry.insert(QStringLiteral("refs"), contact.refs);
+    result.append(entry);
+  }
+  return result;
+}
+
+QVariantMap MailController::attachmentInfo(const QUrl& url) const {
+  QVariantMap result;
+  if (!url.isLocalFile()) {
+    return result;
+  }
+  const QFileInfo info(url.toLocalFile());
+  if (!info.isFile()) {
+    return result;
+  }
+  const QMimeType type = QMimeDatabase().mimeTypeForFile(info);
+  result.insert(QStringLiteral("path"), info.absoluteFilePath());
+  result.insert(QStringLiteral("name"), info.fileName());
+  result.insert(QStringLiteral("size"), info.size());
+  result.insert(QStringLiteral("sizeText"),
+                QLocale().formattedDataSize(info.size()));
+  result.insert(QStringLiteral("iconName"), type.iconName());
+  result.insert(QStringLiteral("fallbackIconName"), type.genericIconName());
   return result;
 }
 

@@ -32,6 +32,8 @@ import "MailUtils.js" as MailUtils
 Rectangle {
   id: pane
 
+  signal composeRequested()
+
   readonly property var currentAccount: mailController.accountIndex >= 0
                                         ? mailController.accounts[mailController.accountIndex]
                                         : null
@@ -112,69 +114,96 @@ Rectangle {
     anchors.fill: parent
     spacing: 0
 
-    // Sync, at the place of "New chat" in the other GXDE apps.
-    T.AbstractButton {
-      id: syncButton
+    // Compose and Sync, as rows like the folders: no background, a light gray
+    // one under the mouse.
+    component ActionRow: T.AbstractButton {
+      id: actionRow
+
+      property string iconName
+      property string fallbackIconName
+      property string toolTip
+      property bool busy: false
 
       Layout.fillWidth: true
-      Layout.leftMargin: MailStyle.rowMargin
-      Layout.rightMargin: MailStyle.rowMargin
-      Layout.preferredHeight: 40
+      Layout.preferredHeight: MailStyle.rowHeight
       hoverEnabled: true
-      enabled: !mailController.busy
-      onClicked: mailController.refresh()
 
       background: Rectangle {
-        radius: 8
-        color: syncButton.pressed ? MailStyle.buttonPress
-             : syncButton.hovered ? MailStyle.buttonHover
-             : MailStyle.button
-        border.width: 1
-        border.color: MailStyle.buttonBorder
-      }
+        anchors.fill: parent
+        anchors.leftMargin: MailStyle.rowMargin
+        anchors.rightMargin: MailStyle.rowMargin
+        radius: MailStyle.rowRadius
+        color: actionRow.pressed ? MailStyle.buttonPress : MailStyle.hover
+        opacity: actionRow.hovered || actionRow.pressed ? 1 : 0
 
-      contentItem: Item {
-        Row {
-          anchors.centerIn: parent
-          spacing: 8
-
-          Item {
-            anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
-
-            GXThemeIcon {
-              anchors.fill: parent
-              visible: !mailController.busy
-              name: "view-refresh"
-              fallbackName: "emblem-synchronizing"
-              layer.enabled: MailStyle.dark
-              layer.effect: MultiEffect {
-                brightness: 0.75
-              }
-            }
-
-            BusyIndicator {
-              anchors.fill: parent
-              running: mailController.busy
-              visible: running
-            }
-          }
-
-          Label {
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, syncButton.width - 24 - 16 - 8)
-            text: mailController.busy ? mailController.status : qsTr("Sync")
-            font.pixelSize: 14
-            color: MailStyle.text
-            elide: Text.ElideRight
-          }
+        Behavior on opacity {
+          NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
         }
       }
 
-      ToolTip.visible: hovered
+      contentItem: Item {
+        GXThemeIcon {
+          id: actionIcon
+
+          anchors.left: parent.left
+          anchors.leftMargin: 24
+          anchors.verticalCenter: parent.verticalCenter
+          width: 16
+          height: 16
+          visible: !actionRow.busy
+          name: actionRow.iconName
+          fallbackName: actionRow.fallbackIconName
+          layer.enabled: MailStyle.dark
+          layer.effect: MultiEffect {
+            brightness: 0.75
+          }
+        }
+
+        BusyIndicator {
+          anchors.centerIn: actionIcon
+          width: 16
+          height: 16
+          running: actionRow.busy
+          visible: running
+        }
+
+        Label {
+          anchors.left: actionIcon.right
+          anchors.leftMargin: 10
+          anchors.right: parent.right
+          anchors.rightMargin: MailStyle.rowMargin + 8
+          anchors.verticalCenter: parent.verticalCenter
+          text: actionRow.text
+          font.pixelSize: 14
+          color: actionRow.busy ? MailStyle.secondaryText : MailStyle.text
+          elide: Text.ElideRight
+          horizontalAlignment: Text.AlignLeft
+        }
+      }
+
+      ToolTip.visible: hovered && toolTip.length > 0
       ToolTip.delay: 600
-      ToolTip.text: qsTr("Sync with the server (F5)")
+      ToolTip.text: toolTip
+    }
+
+    ActionRow {
+      text: qsTr("Compose")
+      iconName: "mail-message-new"
+      fallbackIconName: "document-edit"
+      toolTip: qsTr("Write a new message (Ctrl+N)")
+      onClicked: pane.composeRequested()
+    }
+
+    // While it runs, the row tells what the sync is doing.
+    ActionRow {
+      text: mailController.busy && mailController.status.length > 0
+            ? mailController.status : qsTr("Sync")
+      iconName: "view-refresh"
+      fallbackIconName: "emblem-synchronizing"
+      toolTip: qsTr("Sync with the server (F5)")
+      busy: mailController.busy
+      enabled: !mailController.busy
+      onClicked: mailController.refresh()
     }
 
     Label {

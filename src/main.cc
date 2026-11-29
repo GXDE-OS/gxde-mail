@@ -26,6 +26,7 @@
 #include "absl/log/initialize.h"
 
 #include "src/controllers/mail_controller.h"
+#include "src/controllers/message_editor.h"
 #include "src/translation_loader/translation_loader.h"
 
 int main(int argc, char* argv[]) {
@@ -48,6 +49,9 @@ int main(int argc, char* argv[]) {
 
   QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
+
+  qmlRegisterType<gxde::mail::controllers::MessageEditor>(
+      "GxdeMail", 1, 0, "MessageEditor");
 
   gxde::mail::controllers::MailController controller;
 

@@ -20,6 +20,7 @@
 
 #include <QFuture>
 #include <QObject>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <atomic>
@@ -120,6 +121,22 @@ class MailController : public QObject {
    * list that the messages property hands over.
    */
   Q_INVOKABLE QVariantList messageSlice(int start) const;
+
+  /**
+   * @brief Returns the contacts of an account, for completing addresses.
+   *
+   * Each is a map with name, email and refs (how often it was used), the most
+   * used first.
+   */
+  Q_INVOKABLE QVariantList contacts(int account_index) const;
+
+  /**
+   * @brief Describes a local file to attach: its path, name, size, a
+   *        readable size and a theme icon name.
+   *
+   * The map is empty when @p url is not an existing local file.
+   */
+  Q_INVOKABLE QVariantMap attachmentInfo(const QUrl& url) const;
 
  signals:
   void accountsChanged();

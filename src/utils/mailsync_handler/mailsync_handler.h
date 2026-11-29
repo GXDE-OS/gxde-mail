@@ -45,6 +45,13 @@ struct MailsyncLabel {
   std::vector<MailsyncMessage> messages;
 };
 
+struct MailsyncContact {
+  QString name;
+  QString email;
+  // How often mail was exchanged with the address; ranks suggestions.
+  int refs = 0;
+};
+
 struct MailsyncBody {
   QString message_id;
   QString subject;
@@ -92,6 +99,15 @@ class MailsyncHandler {
    * @param error Optional error output.
    * @return A page of messages, newest first.
    */
+  /**
+   * @brief Reads the contacts MailSync collected from the account's mail.
+   * @param account The account whose database should be read.
+   * @param limit The most contacts to return, the most used first.
+   * @param error Optional error output.
+   */
+  std::vector<MailsyncContact> FetchContacts(const models::AccountInfo& account,
+                                             int limit, QString* error);
+
   std::vector<MailsyncMessage> FetchMessagesForLabel(
       const models::AccountInfo& account, const MailsyncLabel& label,
       int offset, int limit, QString* error);

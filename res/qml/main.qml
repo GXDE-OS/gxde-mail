@@ -29,6 +29,17 @@ import "components"
 GXMainWindow {
   id: window
 
+  // Opens a window for a new message.
+  function compose() {
+    const composer = composeComponent.createObject(window)
+    // Sending through MailSync is not there yet; the message stays open.
+    composer.sendRequested.connect(() => composer.showNotice(
+        qsTr("Sending is not available yet; the message stays here."), false))
+    composer.show()
+    composer.requestActivate()
+    return composer
+  }
+
   function currentFolderTitle() {
     const index = mailController.labelIndex
     if (index < 0 || index >= mailController.labels.length)
@@ -48,6 +59,11 @@ GXMainWindow {
   titlebar.barHeight: MailStyle.titleBarHeight
   titlebar.backgroundTransparent: true
   titlebar.menu: Menu {
+    MenuItem {
+      text: qsTr("New Message")
+      onTriggered: window.compose()
+    }
+
     MenuItem {
       text: qsTr("Sync Now")
       enabled: !mailController.busy
@@ -104,6 +120,17 @@ GXMainWindow {
   aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
   aboutDialog.license: qsTr("GXDE Mail is released under the GPL-3.0.")
 
+  Component {
+    id: composeComponent
+
+    ComposeWindow { }
+  }
+
+  Shortcut {
+    sequences: [StandardKey.New]
+    onActivated: window.compose()
+  }
+
   Shortcut {
     sequences: [StandardKey.Find]
     onActivated: messagePane.focusSearch()
@@ -125,6 +152,8 @@ GXMainWindow {
 
     FolderPane {
       id: folderPane
+
+      onComposeRequested: window.compose()
 
       anchors.left: parent.left
       anchors.top: parent.top

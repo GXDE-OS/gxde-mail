@@ -120,3 +120,77 @@ function roleIcon(role) {
   }
   return ["folder", "tag"]
 }
+
+// A plausible mail address: something@domain.tld, nothing that cannot be in
+// one unquoted.
+function isValidEmail(email) {
+  return /^[^\s@<>()\[\]",;:]+@[^\s@<>()\[\]",;:]+\.[^\s@<>()\[\]",;:.][^\s@<>()\[\]",;:]*$/
+      .test(email || "")
+}
+
+// Splits typed or pasted text into recipients at commas, semicolons and line
+// breaks outside quotes and angle brackets.  A part after the last separator
+// is still being typed: it is in rest, unless all is true.  Each recipient is
+// { name, email, valid }.
+function parseRecipients(text, all) {
+  const parts = []
+  let current = ""
+  let quoted = false
+  let angled = false
+  for (const ch of text || "") {
+    if (ch === '"')
+      quoted = !quoted
+    else if (ch === "<" && !quoted)
+      angled = true
+    else if (ch === ">" && !quoted)
+      angled = false
+    if (!quoted && !angled && (ch === "," || ch === ";" || ch === "\n")) {
+      parts.push(current)
+      current = ""
+      continue
+    }
+    current += ch
+  }
+  if (all) {
+    parts.push(current)
+    current = ""
+  }
+
+  const recipients = []
+  for (const part of parts) {
+    const value = part.trim()
+    if (value.length === 0)
+      continue
+    const match = value.match(/^"?(.*?)"?\s*<([^>]*)>$/)
+    const name = match ? match[1].trim() : ""
+    const email = (match ? match[2] : value).trim()
+    recipients.push({ name: name, email: email, valid: isValidEmail(email) })
+  }
+  return { recipients: recipients, rest: current }
+}
+
+// The contacts matching typed text, best first: those starting with it, then
+// those with a word starting with it, then those containing it; the most used
+// first within each.  Addresses in taken (lower case keys) are left out.
+function suggestContacts(contacts, text, taken, limit) {
+  const query = (text || "").trim().toLowerCase()
+  if (query.length === 0)
+    return []
+  const ranked = [[], [], []]
+  for (const contact of contacts) {
+    const email = (contact.email || "").toLowerCase()
+    if (email.length === 0 || taken[email])
+      continue
+    const name = (contact.name || "").toLowerCase()
+    if (email.startsWith(query) || name.startsWith(query))
+      ranked[0].push(contact)
+    else if (name.split(/\s+/).some(word => word.startsWith(query))
+             || email.split(/[@._+-]/).some(word => word.startsWith(query)))
+      ranked[1].push(contact)
+    else if (name.includes(query) || email.includes(query))
+      ranked[2].push(contact)
+    if (ranked[0].length >= limit)
+      break
+  }
+  return ranked[0].concat(ranked[1], ranked[2]).slice(0, limit)
+}

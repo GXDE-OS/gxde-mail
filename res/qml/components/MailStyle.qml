@@ -68,6 +68,13 @@ QtObject {
                                     ? (dark ? "#472ca7f8" : "#382ca7f8")
                                     : (dark ? "#332ca7f8" : "#d3ebfc")
   readonly property color accent: dark ? "#4cb5fa" : "#2ca7f8"
+  // Filled accent buttons, such as Send.
+  readonly property color accentHover: dark ? "#64bffb" : "#45b2f9"
+  readonly property color accentPress: dark ? "#2ca7f8" : "#1793e6"
+  // Invalid input and destructive actions.
+  readonly property color danger: dark ? "#ff6b6b" : "#e5484d"
+  readonly property color dangerSoft: dark ? "#33ff6b6b" : "#1ae5484d"
+  readonly property color warningSoft: dark ? "#33f5a623" : "#1af5a623"
 
   readonly property color text: dark ? "#e8e8e8" : "#1f1f1f"
   readonly property color secondaryText: dark ? "#a3a3a6" : "#5f5f60"
