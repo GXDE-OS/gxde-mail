@@ -37,8 +37,8 @@
 #include <algorithm>
 #include <memory>
 
+#include "goa_token_server/goa_token_server.h"
 #include "src/utils/goa_account_handler/goa_account_handler.h"
-#include "src/utils/mailsync_handler/goa_token_server.h"
 
 namespace gxde {
 namespace mail {
