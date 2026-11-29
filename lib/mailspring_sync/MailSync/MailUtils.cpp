@@ -1022,6 +1022,10 @@ void MailUtils::configureSessionForAccount(IMAPSession &session, shared_ptr<Acco
         session.setUsername(AS_MCSTR(parts.username));
         session.setOAuth2Token(AS_MCSTR(parts.accessToken));
         session.setAuthType(AuthTypeXOAuth2);
+    } else if (account->accessToken() != "") {
+        session.setUsername(AS_MCSTR(account->IMAPUsername()));
+        session.setOAuth2Token(AS_MCSTR(account->accessToken()));
+        session.setAuthType(AuthTypeXOAuth2);
     } else {
         session.setUsername(AS_MCSTR(account->IMAPUsername()));
         session.setPassword(AS_MCSTR(account->IMAPPassword()));
@@ -1082,6 +1086,11 @@ void MailUtils::configureSessionForAccount(SMTPSession & session, shared_ptr<Acc
         string smtpUsername = account->SMTPUsername() != "" ? account->SMTPUsername() : parts.username;
         session.setUsername(AS_MCSTR(smtpUsername));
         session.setOAuth2Token(AS_MCSTR(parts.accessToken));
+        session.setAuthType(AuthTypeXOAuth2);
+    } else if (account->accessToken() != "") {
+        string smtpUsername = account->SMTPUsername() != "" ? account->SMTPUsername() : account->IMAPUsername();
+        session.setUsername(AS_MCSTR(smtpUsername));
+        session.setOAuth2Token(AS_MCSTR(account->accessToken()));
         session.setAuthType(AuthTypeXOAuth2);
     } else {
         session.setUsername(AS_MCSTR(account->SMTPUsername()));

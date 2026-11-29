@@ -1385,6 +1385,12 @@ string exectuablePath = argv[0];
         });
         calContactsThread = new std::thread([&]() {
             SetThreadName("calContacts");
+            // An external token endpoint only covers mail. Calendar and
+            // contacts need their own OAuth scopes, so skip those workers
+            // instead of failing authentication in the background.
+            if (account->usesExternalTokenEndpoint()) {
+                return;
+            }
             if (account->provider() == "gmail") {
                 contactsWorker = make_shared<GoogleContactsWorker>(account);
             }

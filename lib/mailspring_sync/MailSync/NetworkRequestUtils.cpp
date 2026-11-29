@@ -201,8 +201,12 @@ const json MakeOAuthRefreshRequest(string provider, string clientId, string refr
     if (microsoftURL == "") {
         microsoftURL = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
     }
+    // A host application can serve tokens itself (for example from GNOME Online
+    // Accounts) and point MailSync at that endpoint.
+    string overrideURL = MailUtils::getEnvUTF8("MAILSYNC_OAUTH_TOKEN_URL");
     string url =
-          provider == "gmail" ? "https://www.googleapis.com/oauth2/v4/token"
+          overrideURL != "" ? overrideURL
+        : provider == "gmail" ? "https://www.googleapis.com/oauth2/v4/token"
         : microsoft ? microsoftURL
         : "";
     curl_easy_setopt(curl_handle, CURLOPT_URL, url.c_str());

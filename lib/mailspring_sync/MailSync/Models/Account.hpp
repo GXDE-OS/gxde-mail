@@ -38,6 +38,9 @@ public:
     string refreshToken();
     void setRefreshToken(string value);
 
+    string accessToken();
+    bool usesExternalTokenEndpoint();
+
     string refreshClientId();
     string provider();
     string emailAddress();

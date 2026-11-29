@@ -49,11 +49,11 @@ string Account::valid() {
 
     json & s = _data["settings"];
 
-    if (!(s.count("refresh_token") || s.count("imap_password"))) {
-        return "imap_password or refresh_token";
+    if (!(s.count("refresh_token") || s.count("access_token") || s.count("imap_password"))) {
+        return "imap_password, access_token or refresh_token";
     }
-    if (!(s.count("refresh_token") || s.count("smtp_password"))) {
-        return "smtp_password or refresh_token";
+    if (!(s.count("refresh_token") || s.count("access_token") || s.count("smtp_password"))) {
+        return "smtp_password, access_token or refresh_token";
     }
     if (!(s.count("imap_port") && s.count("imap_host") && s.count("imap_username"))) {
         return "imap configuration";
@@ -87,6 +87,18 @@ string Account::refreshToken() {
 
 void Account::setRefreshToken(string value) {
     _data["settings"]["refresh_token"] = value;
+}
+
+string Account::accessToken() {
+    json & s = _data["settings"];
+    return s.count("access_token") ? s["access_token"].get<string>() : "";
+}
+
+bool Account::usesExternalTokenEndpoint() {
+    json & s = _data["settings"];
+    return s.count("external_token_endpoint") &&
+        s["external_token_endpoint"].is_boolean() &&
+        s["external_token_endpoint"].get<bool>();
 }
 
 string Account::refreshClientId() {
