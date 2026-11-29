@@ -25,6 +25,7 @@ set(CMAKE_AUTOUIC ON)
 find_package(Qt6
     COMPONENTS
       Core
+      DBus
       Gui
       Widgets
     REQUIRED
@@ -35,10 +36,15 @@ add_executable(gxde_mail
     src/models/account_configuration/account_configuration.h
     src/models/account_configuration/account_info.h
         src/models/account_configuration/account_configuration.cc
+        src/utils/goa_account_handler/goa_account_handler.cc
+        src/utils/goa_account_handler/goa_account_handler.h
+        src/utils/misc/misc.cc
+        src/utils/misc/misc.h
 )
 
 target_link_libraries(gxde_mail
     Qt::Core
+    Qt::DBus
     Qt::Gui
     Qt::Widgets
 )
