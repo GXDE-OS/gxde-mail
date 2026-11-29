@@ -18,6 +18,7 @@
 #ifndef SRC_UTILS_MISC_MISC_H_
 #define SRC_UTILS_MISC_MISC_H_
 
+#include <algorithm>
 #include <vector>
 
 namespace gxde {
@@ -26,9 +27,19 @@ namespace utils {
 
 class Misc {
  public:
+  /**
+   * @brief Finds if an element is in vector.
+   * @tparam T Any type preferred.
+   * @param target_vector The target vector.
+   * @param item          The item to find.
+   * @return @c true if the item is in the vector and @c false otherwise.
+   */
   template <typename T>
   static bool VectorContains(const std::vector<T>& target_vector,
-      const T& item);
+      const T& item) {
+    return std::find(target_vector.begin(), target_vector.end(), item) !=
+        target_vector.end();
+  }
 };
 
 }  // namespace utils

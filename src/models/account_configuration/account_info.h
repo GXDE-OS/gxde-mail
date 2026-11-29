@@ -51,8 +51,10 @@ enum class AuthType {
 };
 
 struct AccountInfo {
-  int id;
+  QString id;
   AccountProvider account_provider;
+  QString provider_type;
+  QString account_path;
   QString full_name;
   QString email;
   QString password;

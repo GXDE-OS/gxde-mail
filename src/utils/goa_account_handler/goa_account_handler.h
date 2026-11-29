@@ -29,7 +29,23 @@ namespace utils {
 class GoaAccountHandler {
  public:
   explicit GoaAccountHandler() = default;
+
+  /**
+   * @brief Fetches mail-enabled GNOME Online Accounts.
+   * @return The accounts. Passwords are filled in for password-based accounts;
+   *         OAuth2 accounts are returned without a password because GOA only
+   *         exposes short-lived access tokens for them.
+   */
   std::vector<models::AccountInfo> FetchGOAAccounts();
+
+  /**
+   * @brief Requests a fresh OAuth2 access token for an account.
+   * @param account_path The D-Bus path of the account.
+   * @param expires_in   Optional output for the token lifetime in seconds.
+   * @return The access token, or an empty string on failure.
+   */
+  QString FetchOAuth2AccessToken(const QString& account_path,
+                                 int* expires_in) const;
 };
 
 }  // namespace utils

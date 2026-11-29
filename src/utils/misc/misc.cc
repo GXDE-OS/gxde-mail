@@ -15,29 +15,4 @@
  * Handful miscellaneous utilities.
  */
 
-#include <algorithm>
-#include <ranges>
-#include <vector>
-
 #include "src/utils/misc/misc.h"
-
-namespace gxde {
-namespace mail {
-namespace utils {
-
-/**
- * @brief Finds if an element is in vector.
- * @tparam T Any type preferred.
- * @param target_vector The target vector.
- * @param item          The item to find.
- * @return @c true if the item is in the vector and @c false otherwise.
- */
-template <typename T>
-bool Misc::VectorContains(const std::vector<T>& target_vector, const T& item) {
-  return std::find(target_vector.begin(), target_vector.end(),
-      item) != target_vector.end();
-}
-
-}  // namespace utils
-}  // namespace mail
-}  // namespace gxde
