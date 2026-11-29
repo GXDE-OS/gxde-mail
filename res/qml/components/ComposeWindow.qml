@@ -46,8 +46,12 @@ GXMainWindow {
   property bool ccShown: false
   property bool bccShown: false
   property real attachmentSize: 0
-  // The person chose to discard the message, or it was handed over.
+  // The person chose to discard the message, or it was sent.
   property bool finished: false
+  // Of the message being sent; the window hides meanwhile, and comes back
+  // should it fail.
+  property string sendId: ""
+  readonly property bool sending: sendId.length > 0
 
   readonly property bool hasContent: toField.count + ccField.count + bccField.count > 0
                                      || toField.editing || ccField.editing || bccField.editing
@@ -71,33 +75,33 @@ GXMainWindow {
         label => labelMetrics.advanceWidth(label)))))
   }
 
-  // Asks for the message to be sent; see draft() for what it holds.
-  signal sendRequested(var draft)
+  // The message went to MailSync to be sent, and the window hid.
+  signal sendStarted()
 
   function showNotice(text, warning) {
     notice.text = text
     notice.warning = warning === true
   }
 
+  // The message, as MailController.send() takes it.
   function draft() {
     const paths = []
     for (let i = 0; i < attachments.count; ++i)
       paths.push(attachments.get(i).path)
     return {
-      accountIndex: accountIndex,
-      from: account ? account.email : "",
       to: toField.recipients(),
       cc: ccField.recipients(),
       bcc: bccField.recipients(),
       subject: subjectField.text.trim(),
       html: editor.html(),
-      text: editor.plainText(),
       attachments: paths
     }
   }
 
-  // Checks the message, then hands it over; forced skips the subject check.
+  // Checks the message, then sends it; forced skips the subject check.
   function send(forced) {
+    if (sending)
+      return
     const recipients = toField.recipients().length + ccField.recipients().length
                        + bccField.recipients().length
     if (toField.hasInvalid || ccField.hasInvalid || bccField.hasInvalid) {
@@ -113,7 +117,13 @@ GXMainWindow {
       noSubjectDialog.open()
       return
     }
-    sendRequested(draft())
+    const id = mailController.send(accountIndex, draft())
+    if (id.length === 0)
+      return
+    sendId = id
+    notice.text = ""
+    hide()
+    sendStarted()
   }
 
   function discard() {
@@ -193,12 +203,36 @@ GXMainWindow {
   }
 
   onClosing: close => {
+    if (sending) {
+      close.accepted = false
+      return
+    }
     if (hasContent && !finished) {
       close.accepted = false
       discardDialog.open()
       return
     }
     Qt.callLater(compose.destroy)
+  }
+
+  Connections {
+    target: mailController
+
+    function onSendFinished(id, sent, error) {
+      if (id !== compose.sendId)
+        return
+      compose.sendId = ""
+      if (sent) {
+        compose.finished = true
+        Qt.callLater(compose.destroy)
+        return
+      }
+      // Back, as it was, to try again.
+      compose.showNotice(qsTr("The message was not sent: %1").arg(error), true)
+      compose.show()
+      compose.raise()
+      compose.requestActivate()
+    }
   }
 
   FontMetrics {
@@ -673,7 +707,7 @@ GXMainWindow {
 
         Layout.fillWidth: true
         Layout.topMargin: 8
-        Layout.preferredHeight: 38
+        Layout.preferredHeight: Math.max(38, noticeLabel.implicitHeight + 16)
         visible: text.length > 0
         radius: 8
         color: warning ? MailStyle.warningSoft : MailStyle.selected
@@ -691,10 +725,14 @@ GXMainWindow {
           }
 
           Label {
+            id: noticeLabel
+
             Layout.fillWidth: true
             text: notice.text
             font.pixelSize: 13
             color: MailStyle.text
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
             elide: Text.ElideRight
             horizontalAlignment: Text.AlignLeft
           }

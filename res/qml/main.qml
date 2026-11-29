@@ -32,9 +32,6 @@ GXMainWindow {
   // Opens a window for a new message.
   function compose() {
     const composer = composeComponent.createObject(window)
-    // Sending through MailSync is not there yet; the message stays open.
-    composer.sendRequested.connect(() => composer.showNotice(
-        qsTr("Sending is not available yet; the message stays here."), false))
     composer.show()
     composer.requestActivate()
     return composer
@@ -119,6 +116,25 @@ GXMainWindow {
   }
   aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
   aboutDialog.license: qsTr("GXDE Mail is released under the GPL-3.0.")
+
+  // Quitting was confirmed although a message was being sent.
+  property bool quitWhileSending: false
+
+  onClosing: close => {
+    if (mailController.sending && !quitWhileSending) {
+      close.accepted = false
+      quitDialog.open()
+    }
+  }
+
+  Connections {
+    target: mailController
+
+    function onSendFinished(id, sent, error) {
+      if (sent)
+        toast.show(qsTr("Message sent"))
+    }
+  }
 
   Component {
     id: composeComponent
@@ -225,6 +241,87 @@ GXMainWindow {
           SplitView.minimumWidth: 360
         }
       }
+    }
+  }
+
+  // A short message at the bottom of the window; "Sending…" stays while
+  // messages are sent.
+  Rectangle {
+    id: toast
+
+    property string text
+
+    function show(message) {
+      text = message
+      toastTimer.restart()
+    }
+
+    parent: window.contentItem
+    z: 100
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: 28
+    width: toastRow.implicitWidth + 36
+    height: 40
+    radius: 20
+    color: MailStyle.dark ? "#f2f2f3" : "#2e2e31"
+    opacity: mailController.sending || toastTimer.running ? 1 : 0
+    visible: opacity > 0
+
+    Behavior on opacity {
+      NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
+    }
+
+    Row {
+      id: toastRow
+
+      anchors.centerIn: parent
+      spacing: 10
+
+      BusyIndicator {
+        anchors.verticalCenter: parent.verticalCenter
+        width: 16
+        height: 16
+        running: mailController.sending
+        visible: running
+      }
+
+      Label {
+        anchors.verticalCenter: parent.verticalCenter
+        text: mailController.sending ? qsTr("Sending…") : toast.text
+        font.pixelSize: 13
+        color: MailStyle.dark ? "#1f1f1f" : "#ffffff"
+      }
+    }
+
+    Timer {
+      id: toastTimer
+
+      interval: 4000
+    }
+  }
+
+  Dialog {
+    id: quitDialog
+
+    width: 380
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    title: qsTr("A message is still being sent")
+    standardButtons: Dialog.Cancel | Dialog.Ok
+    Component.onCompleted: {
+      standardButton(Dialog.Cancel).text = qsTr("Keep Open")
+      standardButton(Dialog.Ok).text = qsTr("Quit Anyway")
+    }
+    onAccepted: {
+      window.quitWhileSending = true
+      window.close()
+    }
+
+    contentItem: Label {
+      text: qsTr("If you quit now, it may not be sent.")
+      wrapMode: Text.Wrap
+      horizontalAlignment: Text.AlignLeft
     }
   }
 }

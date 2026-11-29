@@ -24,12 +24,14 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <vector>
 
 #include "src/models/account_configuration/account_info.h"
 #include "src/utils/mailsync_handler/goa_token_server/goa_token_server.h"
+#include "src/utils/keyring_unlocker/keyring_unlocker.h"
 #include "src/utils/mailsync_handler/mailsync_handler.h"
 
 namespace gxde {
@@ -64,6 +66,8 @@ class MailController : public QObject {
       bool bodyIsPlaintext READ bodyIsPlaintext NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+  // Messages are being sent, or wait to be.
+  Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
 
  public:
   explicit MailController(QObject* parent = nullptr);
@@ -87,6 +91,7 @@ class MailController : public QObject {
   bool bodyIsPlaintext() const;
   QString status() const;
   bool busy() const;
+  bool sending() const;
 
   void setAccountIndex(int index);
   void setLabelIndex(int index);
@@ -138,6 +143,18 @@ class MailController : public QObject {
    */
   Q_INVOKABLE QVariantMap attachmentInfo(const QUrl& url) const;
 
+  /**
+   * @brief Queues a message to send from an account.
+   *
+   * @p message holds to, cc and bcc (lists of maps with name and email),
+   * subject, html and attachments (local paths).  Messages go out one at a
+   * time, once no sync runs; sendFinished() tells how it went.
+   *
+   * @return An ID for sendFinished(), or an empty string when the account
+   *         does not exist.
+   */
+  Q_INVOKABLE QString send(int account_index, const QVariantMap& message);
+
  signals:
   void accountsChanged();
   void labelsChanged();
@@ -148,6 +165,9 @@ class MailController : public QObject {
   void selectedMessageChanged();
   void statusChanged();
   void busyChanged();
+  void sendingChanged();
+  // @p error is empty when the message was sent.
+  void sendFinished(const QString& id, bool sent, const QString& error);
 
  private:
   struct AccountEntry {
@@ -161,6 +181,8 @@ class MailController : public QObject {
    * @param sync Whether MailSync syncs each account with its server first.
    */
   void StartLoad(bool sync);
+  // The rest of StartLoad(), once the keyring is unlocked.
+  void RunLoad(bool sync);
 
   /**
    * @brief Fetches the GOA accounts and reads their labels; runs on a worker
@@ -178,12 +200,40 @@ class MailController : public QObject {
   void RebuildLabels();
   void RebuildMessages();
   void LoadSelectedBody();
+  // The rest of LoadSelectedBody() when the body is not cached.
+  void FetchBodyFromServer(const models::AccountInfo& info,
+                           const QString& message_id);
+  // Sends the next queued message, unless MailSync is busy with this data.
+  void StartNextSend();
+  void FinishSend(const QString& id, bool sent, const QString& error);
+
+  /**
+   * @brief Runs @p then once the keyring GOA keeps credentials in is
+   *        unlocked, showing the system's unlock prompt first when it is
+   *        locked.  @p then runs either way; without the keyring the work
+   *        reports GOA's error.
+   */
+  void WithKeyring(std::function<void()> then);
   void SetStatus(const QString& status);
   void SetBusy(bool busy);
 
   QVariantMap AccountToVariant(const models::AccountInfo& info) const;
   QVariantMap LabelToVariant(const utils::MailsyncLabel& label) const;
   QVariantMap MessageToVariant(const utils::MailsyncMessage& message) const;
+
+  struct SendResult {
+    bool sent = false;
+    QString error;
+  };
+
+  struct PendingSend {
+    QString id;
+    models::AccountInfo info;
+    utils::MailsyncOutgoing message;
+  };
+
+  // The rest of StartNextSend(), once the keyring is unlocked.
+  void RunSend(PendingSend next);
 
   std::vector<AccountEntry> account_entries_;
   QVariantList accounts_;
@@ -210,6 +260,12 @@ class MailController : public QObject {
   std::shared_ptr<std::atomic_bool> cancel_ =
       std::make_shared<std::atomic_bool>(false);
   QFuture<std::vector<AccountEntry>> load_future_;
+  // Messages to send, and whether one is being sent; MailSync works on one
+  // thing at a time so that no two processes share an account's database.
+  std::deque<PendingSend> send_queue_;
+  bool sending_ = false;
+  QFuture<SendResult> send_future_;
+  utils::KeyringUnlocker keyring_unlocker_;
   std::unique_ptr<utils::GoaTokenServer> token_server_;
 };
 

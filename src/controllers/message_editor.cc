@@ -21,6 +21,7 @@
 #include <functional>
 #include <vector>
 
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextList>
@@ -400,7 +401,21 @@ void MessageEditor::clearFormatting() {
 
 QString MessageEditor::html() const {
   QTextDocument* doc = document();
-  return doc != nullptr ? doc->toHtml() : QString();
+  if (doc == nullptr) {
+    return {};
+  }
+  QString html = doc->toHtml();
+  // For mail clients: no Qt rich text marker, and a generic font rather than
+  // the one of this desktop.
+  static const QRegularExpression qt_marker(
+      QStringLiteral(R"(<meta name="qrichtext"[^>]*>)"));
+  static const QRegularExpression body_style(
+      QStringLiteral(R"(<body style="[^"]*">)"));
+  html.remove(qt_marker);
+  html.replace(body_style,
+               QStringLiteral(R"(<body style="font-family: sans-serif; )"
+                              R"(font-size: 14px;">)"));
+  return html;
 }
 
 QString MessageEditor::plainText() const {

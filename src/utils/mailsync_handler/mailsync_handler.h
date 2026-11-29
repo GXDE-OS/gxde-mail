@@ -22,6 +22,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QStringList>
 
 #include "src/models/account_configuration/account_info.h"
 
@@ -58,6 +59,22 @@ struct MailsyncBody {
   QString from;
   QString body;
   bool is_plaintext = false;
+};
+
+struct MailsyncAddress {
+  QString name;
+  QString email;
+};
+
+// A message to send.
+struct MailsyncOutgoing {
+  std::vector<MailsyncAddress> to;
+  std::vector<MailsyncAddress> cc;
+  std::vector<MailsyncAddress> bcc;
+  QString subject;
+  QString html;
+  // Local paths of the files to attach.
+  QStringList attachments;
 };
 
 class MailsyncHandler {
@@ -149,6 +166,23 @@ class MailsyncHandler {
                                         const QString& message_id,
                                         const QString& token_url,
                                         int timeout_ms, QString* error);
+
+  /**
+   * @brief Sends a message through MailSync, which also files it in the Sent
+   *        folder; blocks, so meant for a background thread.
+   * @param account The account to send from.
+   * @param message The message.
+   * @param token_url Local OAuth2 token endpoint URL, or empty for password
+   *                  accounts.
+   * @param error Set when the message was not sent.
+   * @param cancel Optional flag; setting it gives up on a message not yet
+   *               handed to the server.
+   * @return Whether the server took the message.
+   */
+  bool SendMessageBlocking(const models::AccountInfo& account,
+                           const MailsyncOutgoing& message,
+                           const QString& token_url, QString* error,
+                           const std::atomic_bool* cancel = nullptr);
 
   /**
    * @brief Converts a cached HTML body to plain text for terminal display.

@@ -25,6 +25,7 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPointer>
+#include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtConcurrent/QtConcurrent>
@@ -55,6 +56,7 @@ MailController::~MailController() {
   // Do not keep the application waiting for MailSync on quit.
   cancel_->store(true);
   load_future_.waitForFinished();
+  send_future_.waitForFinished();
 }
 
 QVariantList MailController::accounts() const { return accounts_; }
@@ -172,6 +174,10 @@ bool MailController::bodyIsPlaintext() const { return body_.is_plaintext; }
 QString MailController::status() const { return status_; }
 
 bool MailController::busy() const { return busy_; }
+
+bool MailController::sending() const {
+  return sending_ || !send_queue_.empty();
+}
 
 void MailController::setAccountIndex(int index) {
   if (body_fetch_in_progress_) {
@@ -372,6 +378,11 @@ QVariantMap MailController::attachmentInfo(const QUrl& url) const {
 }
 
 void MailController::StartLoad(bool sync) {
+  // MailSync is sending; the load follows (FinishSend).
+  if (sending_) {
+    pending_sync_ = pending_sync_ || sync;
+    return;
+  }
   if (load_in_progress_) {
     pending_sync_ = pending_sync_ || sync;
     return;
@@ -381,7 +392,11 @@ void MailController::StartLoad(bool sync) {
   SetBusy(true);
   SetStatus(sync ? tr("Syncing…")
                  : tr("Loading cached mail…"));
+  // GOA gives account passwords and tokens only from an unlocked keyring.
+  WithKeyring([this, sync]() { RunLoad(sync); });
+}
 
+void MailController::RunLoad(bool sync) {
   // Status lines from the worker go through the event loop.
   QPointer<MailController> self(this);
   auto report = [self](const QString& status) {
@@ -403,6 +418,7 @@ void MailController::StartLoad(bool sync) {
             load_in_progress_ = false;
             syncing_ = false;
             ApplyEntries(std::move(entries));
+            StartNextSend();
 
             if (pending_sync_) {
               pending_sync_ = false;
@@ -657,11 +673,12 @@ void MailController::LoadSelectedBody() {
   body_.from = message.value(QStringLiteral("from")).toString();
   body_.is_plaintext = true;
 
-  if (syncing_) {
-    // MailSync is syncing this database; ApplyEntries() fetches the body
-    // once it is done.
+  if (syncing_ || sending_) {
+    // MailSync is syncing this database, or sending; ApplyEntries() fetches
+    // the body once it is done.
     body_fetch_pending_ = true;
-    body_.body = tr("Waiting for the sync to finish…");
+    body_.body = sending_ ? tr("Waiting for the message to be sent…")
+                          : tr("Waiting for the sync to finish…");
     emit selectedMessageChanged();
     return;
   }
@@ -672,7 +689,13 @@ void MailController::LoadSelectedBody() {
 
   body_fetch_in_progress_ = true;
   SetStatus(tr("Fetching message body…"));
+  WithKeyring([this, info, message_id]() {
+    FetchBodyFromServer(info, message_id);
+  });
+}
 
+void MailController::FetchBodyFromServer(const models::AccountInfo& info,
+                                         const QString& message_id) {
   QString token_url;
   if (info.imap_auth_type == models::AuthType::kOauth2Auth) {
     if (info.account_path.isEmpty()) {
@@ -721,6 +744,7 @@ void MailController::LoadSelectedBody() {
             } else {
               body_ = result.body;
             }
+            StartNextSend();
 
             qDebug().noquote()
                 << QStringLiteral("Fetched body length %1, error: %2")
@@ -736,6 +760,146 @@ void MailController::LoadSelectedBody() {
                                                    30000, &result.error);
     return result;
   }));
+}
+
+QString MailController::send(int account_index, const QVariantMap& message) {
+  if (account_index < 0 ||
+      account_index >= static_cast<int>(account_entries_.size())) {
+    return {};
+  }
+  const auto addresses = [](const QVariant& value) {
+    std::vector<utils::MailsyncAddress> result;
+    for (const QVariant& item : value.toList()) {
+      const QVariantMap map = item.toMap();
+      utils::MailsyncAddress address{
+          map.value(QStringLiteral("name")).toString().trimmed(),
+          map.value(QStringLiteral("email")).toString().trimmed()};
+      if (!address.email.isEmpty()) {
+        result.push_back(std::move(address));
+      }
+    }
+    return result;
+  };
+
+  PendingSend pending;
+  pending.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  pending.info = account_entries_[account_index].info;
+  pending.message.to = addresses(message.value(QStringLiteral("to")));
+  pending.message.cc = addresses(message.value(QStringLiteral("cc")));
+  pending.message.bcc = addresses(message.value(QStringLiteral("bcc")));
+  pending.message.subject = message.value(QStringLiteral("subject")).toString();
+  pending.message.html = message.value(QStringLiteral("html")).toString();
+  for (const QVariant& path :
+       message.value(QStringLiteral("attachments")).toList()) {
+    pending.message.attachments.append(path.toString());
+  }
+
+  const QString id = pending.id;
+  send_queue_.push_back(std::move(pending));
+  emit sendingChanged();
+  StartNextSend();
+  return id;
+}
+
+void MailController::StartNextSend() {
+  if (sending_ || send_queue_.empty() || load_in_progress_ ||
+      body_fetch_in_progress_) {
+    return;
+  }
+  PendingSend next = std::move(send_queue_.front());
+  send_queue_.pop_front();
+  sending_ = true;
+  SetBusy(true);
+  SetStatus(tr("Sending…"));
+  WithKeyring([this, next]() { RunSend(next); });
+}
+
+void MailController::RunSend(PendingSend next) {
+  auto* watcher = new QFutureWatcher<SendResult>(this);
+  QString token_url;
+  if (next.info.imap_auth_type == models::AuthType::kOauth2Auth) {
+    if (next.info.account_path.isEmpty()) {
+      watcher->deleteLater();
+      FinishSend(next.id, false,
+                 tr("GOA account has no D-Bus path for token refresh"));
+      return;
+    }
+    // Lives as long as the send: the watcher owns it.
+    utils::GoaAccountHandler goa_handler;
+    const QString account_path = next.info.account_path;
+    auto* token_server = new utils::GoaTokenServer(
+        [goa_handler, account_path](int* expires_in) {
+          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
+        },
+        watcher);
+    QString server_error;
+    if (!token_server->Start(&server_error)) {
+      watcher->deleteLater();
+      FinishSend(next.id, false,
+                 tr("could not start the GOA token endpoint: %1")
+                     .arg(server_error));
+      return;
+    }
+    token_url = token_server->url();
+  }
+
+  const QString id = next.id;
+  connect(watcher, &QFutureWatcher<SendResult>::finished, this,
+          [this, watcher, id]() {
+            const SendResult result = watcher->result();
+            watcher->deleteLater();
+            FinishSend(id, result.sent, result.error);
+          });
+  send_future_ = QtConcurrent::run(
+      [info = next.info, message = std::move(next.message), token_url,
+       cancel = cancel_]() {
+        SendResult result;
+        // MailSync only retries quietly when GOA has no token for it, e.g.
+        // while the keyring is locked; find that out first.
+        if (info.imap_auth_type == models::AuthType::kOauth2Auth &&
+            utils::GoaAccountHandler()
+                .FetchOAuth2AccessToken(info.account_path, nullptr)
+                .isEmpty()) {
+          result.error = tr(
+              "GNOME Online Accounts could not sign in to the account; unlock "
+              "the keyring, or sign in again in the Online Accounts settings");
+          return result;
+        }
+        utils::MailsyncHandler handler;
+        result.sent = handler.SendMessageBlocking(info, message, token_url,
+                                                  &result.error, cancel.get());
+        return result;
+      });
+  watcher->setFuture(send_future_);
+}
+
+void MailController::FinishSend(const QString& id, bool sent,
+                                const QString& error) {
+  sending_ = false;
+  qInfo().noquote() << (sent ? QStringLiteral("Sent message %1").arg(id)
+                             : QStringLiteral("Could not send message %1: %2")
+                                   .arg(id, error));
+  emit sendFinished(id, sent, error);
+  if (!send_queue_.empty()) {
+    StartNextSend();
+    return;
+  }
+  emit sendingChanged();
+  SetBusy(false);
+  // Reads the sent message into Sent, and runs a sync asked for meanwhile.
+  const bool sync = pending_sync_;
+  pending_sync_ = false;
+  StartLoad(sync);
+}
+
+void MailController::WithKeyring(std::function<void()> then) {
+  if (!utils::KeyringUnlocker::IsLocked()) {
+    then();
+    return;
+  }
+  SetStatus(tr("Waiting for the keyring to be unlocked…"));
+  keyring_unlocker_.EnsureUnlocked(
+      [then = std::move(then)](bool /*unlocked*/) { then(); });
 }
 
 void MailController::SetStatus(const QString& status) {

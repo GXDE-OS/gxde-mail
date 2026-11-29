@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeDatabase>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -37,6 +38,7 @@
 #include <QStringList>
 #include <QTextDocument>
 #include <QThread>
+#include <QUuid>
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -53,6 +55,10 @@ constexpr int kDefaultSyncTimeoutMs = 15000;
 constexpr int kStartTimeoutMs = 5000;
 constexpr int kMigrateTimeoutMs = 30000;
 constexpr int kTerminateTimeoutMs = 2000;
+// Large attachments over a slow link take a while.
+constexpr int kSendTimeoutMs = 10 * 60 * 1000;
+// How long MailSync gets to record that a send was called off.
+constexpr int kCancelTimeoutMs = 3000;
 
 /**
  * @brief Maps an @c ImapSecurity value to the string MailSync expects.
@@ -324,6 +330,107 @@ void CaptureServiceError(const QByteArray& raw_line, QString* service_error) {
   if (!value.isUndefined() && !value.isNull()) {
     *service_error = value.toString();
   }
+}
+
+/**
+ * @brief Writes addresses the way MailSync reads contacts.
+ */
+QJsonArray AddressesToJson(const std::vector<MailsyncAddress>& addresses) {
+  QJsonArray result;
+  for (const MailsyncAddress& address : addresses) {
+    QJsonObject contact;
+    contact.insert(QStringLiteral("email"), address.email);
+    // MailSync gives the address a display name whenever one is present.
+    if (!address.name.isEmpty()) {
+      contact.insert(QStringLiteral("name"), address.name);
+    }
+    result.append(contact);
+  }
+  return result;
+}
+
+/**
+ * @brief Copies a file to attach into MailSync's files directory, where the
+ *        send task reads attachments (see MailUtils::pathForFile).
+ * @param staged_dir Set to the directory made for the file, to remove later.
+ * @return The File model for the draft, or an empty object with @p error set.
+ */
+QJsonObject StageAttachment(const QString& config_dir, const QString& account_id,
+                            const QString& path, QString* staged_dir,
+                            QString* error) {
+  const QFileInfo info(path);
+  if (!info.isFile() || !info.isReadable()) {
+    *error = MailsyncHandler::tr("cannot read the attachment “%1”")
+                 .arg(info.fileName());
+    return {};
+  }
+
+  // Lower case hex, as MailSync lower-cases the ID for the directory names.
+  const QString id = QUuid::createUuid().toString(QUuid::Id128);
+  const QString dir = QStringLiteral("%1/files/%2/%3/%4")
+                          .arg(config_dir, id.left(2), id.mid(2, 2), id);
+  QString on_disk = info.fileName();
+  on_disk.replace(QRegularExpression(QStringLiteral("[\\/:|?*><\"#]")),
+                  QStringLiteral("-"));
+  if (!QDir().mkpath(dir) || !QFile::copy(path, dir + u'/' + on_disk)) {
+    QDir(dir).removeRecursively();
+    *error = MailsyncHandler::tr("could not prepare the attachment “%1”")
+                 .arg(info.fileName());
+    return {};
+  }
+  *staged_dir = dir;
+
+  QJsonObject file;
+  file.insert(QStringLiteral("id"), id);
+  file.insert(QStringLiteral("aid"), account_id);
+  file.insert(QStringLiteral("__cls"), QStringLiteral("File"));
+  file.insert(QStringLiteral("v"), 0);
+  file.insert(QStringLiteral("filename"), info.fileName());
+  file.insert(QStringLiteral("localFilename"), on_disk);
+  file.insert(QStringLiteral("size"), info.size());
+  file.insert(QStringLiteral("contentType"),
+              QMimeDatabase().mimeTypeForFile(info).name());
+  return file;
+}
+
+/**
+ * @brief Describes the error MailSync recorded on a failed send task.
+ */
+QString TaskErrorText(const QJsonObject& error) {
+  const QString info = error.value(QStringLiteral("debuginfo")).toString();
+  const QString key = error.value(QStringLiteral("key")).toString();
+  // The keys and mailcore error names performRemoteSendDraft reports.
+  if (key == QStringLiteral("send-failed")) {
+    if (info == QStringLiteral("ErrorAuthentication")) {
+      return MailsyncHandler::tr("the mail server did not accept the sign-in");
+    }
+    if (info == QStringLiteral("ErrorConnection") ||
+        info == QStringLiteral("ErrorTLSNotAvailable") ||
+        info == QStringLiteral("ErrorCertificate")) {
+      return MailsyncHandler::tr("could not connect to the mail server");
+    }
+    if (info.startsWith(QStringLiteral("Error"))) {
+      return MailsyncHandler::tr("the mail server refused the message (%1)")
+          .arg(info);
+    }
+  } else if (key == QStringLiteral("send-partially-failed")) {
+    return MailsyncHandler::tr(
+        "the message reached only some of the recipients (%1)")
+        .arg(info);
+  } else if (key == QStringLiteral("smtp-auth-disabled")) {
+    return MailsyncHandler::tr(
+        "the mail server does not let this account send mail through SMTP");
+  } else if (key == QStringLiteral("no-sent-folder")) {
+    return MailsyncHandler::tr(
+        "the account has no Sent folder; sync it, then try again");
+  }
+  QString text = info;
+  if (text.isEmpty()) {
+    text = key;
+  } else if (!key.isEmpty() && !info.contains(key)) {
+    text = QStringLiteral("%1 (%2)").arg(info, key);
+  }
+  return QStringLiteral("mailsync: %1").arg(text);
 }
 
 /**
@@ -1223,6 +1330,271 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
     return {};
   }
   return result;
+}
+
+bool MailsyncHandler::SendMessageBlocking(const models::AccountInfo& account,
+                                          const MailsyncOutgoing& message,
+                                          const QString& token_url,
+                                          QString* error,
+                                          const std::atomic_bool* cancel) {
+  const auto fail = [error](const QString& text) {
+    if (error != nullptr) {
+      *error = text;
+    }
+    return false;
+  };
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    return fail(tr("could not create the MailSync data directory"));
+  }
+  // MailSync looks up the Sent folder in it.
+  if (!QFileInfo::exists(config_dir + QStringLiteral("/edgehill.db"))) {
+    return fail(tr("MailSync database not found; sync first"));
+  }
+  const QString binary = FindMailsyncBinary();
+  if (binary.isEmpty()) {
+    return fail(
+        tr("mailsync binary not found; build lib/mailspring_sync or set "
+           "MAILSYNC_BIN"));
+  }
+  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
+    return fail(tr("GOA account has no IMAP or SMTP host"));
+  }
+  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
+  if (oauth2 && token_url.isEmpty()) {
+    return fail(tr("no OAuth2 token endpoint was provided"));
+  }
+  if (!oauth2 && account.password.isEmpty()) {
+    return fail(tr("GOA did not return a password"));
+  }
+
+  QStringList staged_dirs;
+  const auto unstage = [&staged_dirs]() {
+    for (const QString& dir : staged_dirs) {
+      QDir(dir).removeRecursively();
+    }
+  };
+  QJsonArray files;
+  for (const QString& path : message.attachments) {
+    QString staged_dir;
+    QString stage_error;
+    const QJsonObject file =
+        StageAttachment(config_dir, account.id, path, &staged_dir, &stage_error);
+    if (file.isEmpty()) {
+      unstage();
+      return fail(stage_error);
+    }
+    staged_dirs.append(staged_dir);
+    files.append(file);
+  }
+
+  // The Message-ID, by which MailSync also finds the copy in Sent.
+  QString domain = account.email.section(u'@', 1);
+  if (domain.isEmpty()) {
+    domain = QStringLiteral("gxde-mail.localhost");
+  }
+  const QString header_message_id =
+      QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper() + u'@' +
+      domain;
+
+  QJsonObject from;
+  from.insert(QStringLiteral("email"), account.email);
+  // GOA may give the address as the name; "a@b" <a@b> helps no one.
+  if (!account.full_name.isEmpty() &&
+      account.full_name.compare(account.email, Qt::CaseInsensitive) != 0) {
+    from.insert(QStringLiteral("name"), account.full_name);
+  }
+
+  QJsonObject draft;
+  // A new model: MailSync reads the version of every model it builds.
+  draft.insert(QStringLiteral("v"), 0);
+  draft.insert(QStringLiteral("aid"), account.id);
+  draft.insert(QStringLiteral("hMsgId"), header_message_id);
+  draft.insert(QStringLiteral("subject"), message.subject);
+  draft.insert(QStringLiteral("body"), message.html);
+  draft.insert(QStringLiteral("plaintext"), false);
+  draft.insert(QStringLiteral("from"), QJsonArray{from});
+  draft.insert(QStringLiteral("to"), AddressesToJson(message.to));
+  draft.insert(QStringLiteral("cc"), AddressesToJson(message.cc));
+  draft.insert(QStringLiteral("bcc"), AddressesToJson(message.bcc));
+  draft.insert(QStringLiteral("replyTo"), QJsonArray());
+  draft.insert(QStringLiteral("files"), files);
+  draft.insert(QStringLiteral("metadata"), QJsonArray());
+
+  const QString task_id =
+      QStringLiteral("gxde-send-") + QUuid::createUuid().toString(QUuid::Id128);
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("SendDraftTask"));
+  task.insert(QStringLiteral("id"), task_id);
+  task.insert(QStringLiteral("aid"), account.id);
+  task.insert(QStringLiteral("status"), QStringLiteral("local"));
+  task.insert(QStringLiteral("draft"), draft);
+
+  QJsonObject packet;
+  packet.insert(QStringLiteral("type"), QStringLiteral("queue-task"));
+  packet.insert(QStringLiteral("task"), task);
+
+  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
+  environment.insert(QStringLiteral("IDENTITY_SERVER"),
+                     QStringLiteral("http://127.0.0.1:9/unreachable"));
+  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"), QStringLiteral("1"));
+  if (!token_url.isEmpty()) {
+    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"), token_url);
+  }
+
+  QProcess sync;
+  sync.setProcessEnvironment(environment);
+  sync.setProcessChannelMode(QProcess::SeparateChannels);
+  sync.start(launchable,
+             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
+  if (!sync.waitForStarted(kStartTimeoutMs)) {
+    unstage();
+    return fail(tr("could not start mailsync: %1").arg(sync.errorString()));
+  }
+  sync.write(BuildAccountJson(account).toUtf8());
+  sync.write("\nnull\n");
+  sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
+  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+    unstage();
+    return fail(tr("could not send the account to mailsync: %1")
+                    .arg(sync.errorString()));
+  }
+
+  enum class Outcome { kWaiting, kDone, kNoConnection, kCancelled, kTimedOut };
+  Outcome outcome = Outcome::kWaiting;
+  // MailSync started handing the message to the server; it may be sent.
+  bool handed_over = false;
+  bool cancel_recorded = false;
+  QJsonObject task_error;
+  QString service_error;
+  QByteArray buffer;
+
+  // Reads MailSync's output; tells what happened to the task.
+  const auto read_output = [&]() {
+    buffer += sync.readAllStandardOutput();
+    int newline = -1;
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      const QByteArray line = buffer.left(newline).trimmed();
+      buffer.remove(0, newline + 1);
+      const QJsonObject object = QJsonDocument::fromJson(line).object();
+      if (object.isEmpty()) {
+        continue;
+      }
+      const QString type = object.value(QStringLiteral("type")).toString();
+      if (type == QStringLiteral("persist") &&
+          object.value(QStringLiteral("modelClass")).toString() ==
+              QStringLiteral("Task")) {
+        for (const QJsonValue& value :
+             object.value(QStringLiteral("modelJSONs")).toArray()) {
+          const QJsonObject model = value.toObject();
+          if (model.value(QStringLiteral("id")).toString() != task_id) {
+            continue;
+          }
+          handed_over = handed_over ||
+                        model.value(QStringLiteral("_performRemoteRan")).toBool();
+          cancel_recorded = cancel_recorded ||
+                            model.value(QStringLiteral("should_cancel")).toBool();
+          const QString status = model.value(QStringLiteral("status")).toString();
+          if (status == QStringLiteral("complete") ||
+              status == QStringLiteral("cancelled")) {
+            task_error = model.value(QStringLiteral("error")).toObject();
+            outcome = status == QStringLiteral("complete") ? Outcome::kDone
+                                                           : Outcome::kCancelled;
+          }
+        }
+      } else if (type == QStringLiteral("worker-state") &&
+                 object.value(QStringLiteral("state")).toString() ==
+                     QStringLiteral("sleeping") &&
+                 object.value(QStringLiteral("error")).toBool() &&
+                 !handed_over && outcome == Outcome::kWaiting) {
+        // A worker could not reach or sign in to the server, and waits
+        // minutes before trying again; the send would wait as long.
+        outcome = Outcome::kNoConnection;
+      }
+      const QJsonValue stream_error = object.value(QStringLiteral("error"));
+      if (stream_error.isString()) {
+        service_error = stream_error.toString();
+      }
+    }
+  };
+
+  QElapsedTimer timer;
+  timer.start();
+  while (outcome == Outcome::kWaiting && sync.state() != QProcess::NotRunning) {
+    if (cancel != nullptr && cancel->load()) {
+      outcome = Outcome::kCancelled;
+      break;
+    }
+    if (timer.elapsed() >= kSendTimeoutMs) {
+      outcome = Outcome::kTimedOut;
+      break;
+    }
+    if (sync.waitForReadyRead(200)) {
+      read_output();
+    }
+  }
+  if (sync.state() == QProcess::NotRunning) {
+    read_output();
+  }
+
+  // A task left queued would go out at the next sync, long after the person
+  // was told it failed; call it off first.
+  const bool finished = outcome == Outcome::kDone ||
+                        (outcome == Outcome::kCancelled && cancel_recorded);
+  if (!finished && sync.state() != QProcess::NotRunning) {
+    QJsonObject cancel_packet;
+    cancel_packet.insert(QStringLiteral("type"), QStringLiteral("cancel-task"));
+    cancel_packet.insert(QStringLiteral("taskId"), task_id);
+    sync.write(QJsonDocument(cancel_packet).toJson(QJsonDocument::Compact) +
+               "\n");
+    sync.waitForBytesWritten(kStartTimeoutMs);
+    QElapsedTimer cancel_timer;
+    cancel_timer.start();
+    while (!cancel_recorded && cancel_timer.elapsed() < kCancelTimeoutMs &&
+           sync.state() != QProcess::NotRunning) {
+      if (sync.waitForReadyRead(100)) {
+        read_output();
+      }
+    }
+  }
+
+  sync.terminate();
+  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+  }
+  unstage();
+
+  if (outcome == Outcome::kDone) {
+    if (task_error.isEmpty()) {
+      return true;
+    }
+    return fail(TaskErrorText(task_error));
+  }
+  if (handed_over) {
+    return fail(tr("it is not known whether the message was sent; look in the "
+                   "Sent folder before sending it again"));
+  }
+  switch (outcome) {
+    case Outcome::kNoConnection:
+      return fail(tr("could not connect to the mail server"));
+    case Outcome::kCancelled:
+      return fail(tr("sending was cancelled"));
+    case Outcome::kTimedOut:
+      return fail(tr("timed out sending the message"));
+    default:
+      return fail(service_error.isEmpty()
+                      ? tr("mailsync stopped before sending the message")
+                      : QStringLiteral("mailsync: %1").arg(service_error));
+  }
 }
 
 QString MailsyncHandler::BodyAsPlainText(const MailsyncBody& body) {

@@ -76,6 +76,8 @@ add_executable(gxde_mail
         src/models/account_configuration/account_configuration.cc
         src/utils/goa_account_handler/goa_account_handler.cc
         src/utils/goa_account_handler/goa_account_handler.h
+        src/utils/keyring_unlocker/keyring_unlocker.cc
+        src/utils/keyring_unlocker/keyring_unlocker.h
         src/utils/mailsync_handler/goa_token_server/goa_token_server.cc
         src/utils/mailsync_handler/goa_token_server/goa_token_server.h
         src/utils/mailsync_handler/mailsync_handler.cc
