@@ -24,17 +24,24 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6
     COMPONENTS
+      Concurrent
       Core
       DBus
       Gui
       Network
+      Qml
+      Quick
+      QuickControls2
       Sql
-      Widgets
+      WebEngineQuick
     REQUIRED
 )
 
 add_executable(gxde_mail
     src/main.cc
+    res/qml.qrc
+    src/controllers/mail_controller.cc
+    src/controllers/mail_controller.h
     src/models/account_configuration/account_configuration.h
     src/models/account_configuration/account_info.h
         src/models/account_configuration/account_configuration.cc
@@ -49,12 +56,16 @@ add_executable(gxde_mail
 )
 
 target_link_libraries(gxde_mail
+    Qt::Concurrent
     Qt::Core
     Qt::DBus
     Qt::Gui
     Qt::Network
+    Qt::Qml
+    Qt::Quick
+    Qt::QuickControls2
     Qt::Sql
-    Qt::Widgets
+    Qt::WebEngineQuick
 )
 
 target_include_directories(gxde_mail PUBLIC ./)

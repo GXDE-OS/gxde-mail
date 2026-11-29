@@ -15,105 +15,39 @@
  * Main entry of GXDE Mail.
  */
 
-#include <QApplication>
-#include <QDateTime>
-#include <QPlainTextEdit>
-#include <iostream>
+#include <QDebug>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QUrl>
+#include <QtWebEngineQuick/QtWebEngineQuick>
 
-#include "src/utils/goa_account_handler/goa_account_handler.h"
-#include "src/utils/mailsync_handler/mailsync_handler.h"
-
-namespace {
-
-constexpr int kMaxListedMessages = 50;
-
-QString AuthTypeName(gxde::mail::models::AuthType auth_type) {
-  return auth_type == gxde::mail::models::AuthType::kOauth2Auth
-             ? QStringLiteral("OAuth2")
-             : QStringLiteral("password");
-}
-
-}  // namespace
+#include "src/controllers/mail_controller.h"
 
 int main(int argc, char* argv[]) {
-  QApplication a(argc, argv);
+  QtWebEngineQuick::initialize();
+  QGuiApplication app(argc, argv);
+  // Keep the executable-derived application name and do not set an
+  // organization name: QStandardPaths would then use
+  // ~/.local/share/GXDE/gxde_mail instead of the existing
+  // ~/.local/share/gxde_mail MailSync cache.
+  QGuiApplication::setApplicationDisplayName(QStringLiteral("GXDE Mail"));
 
-  QString log;
-  auto append = [&log](const QString& line) {
-    log += line;
-    log += '\n';
-    std::cout << line.toStdString() << std::endl;
-  };
+  QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
+  QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
 
-  gxde::mail::utils::GoaAccountHandler goa_handler;
-  const std::vector<gxde::mail::models::AccountInfo> accounts =
-      goa_handler.FetchGOAAccounts();
+  gxde::mail::controllers::MailController controller;
+  controller.refresh();
+  qInfo() << "MailController refresh finished";
 
-  append(QStringLiteral("GOA accounts: %1").arg(accounts.size()));
-  if (accounts.empty()) {
-    append(QStringLiteral("No GOA accounts found."));
+  QQmlApplicationEngine engine;
+  engine.rootContext()->setContextProperty(QStringLiteral("mailController"),
+                                           &controller);
+  engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
+  qInfo() << "QML root objects:" << engine.rootObjects().size();
+  if (engine.rootObjects().isEmpty()) {
+    return 1;
   }
-
-  const QString mailsync_binary =
-      gxde::mail::utils::MailsyncHandler::FindMailsyncBinary();
-  if (mailsync_binary.isEmpty()) {
-    append(QStringLiteral(
-        "MailSync binary not found. Build lib/mailspring_sync or set "
-        "MAILSYNC_BIN."));
-  }
-
-  for (const auto& account : accounts) {
-    append(QStringLiteral("Account %1 <%2> (%3)")
-               .arg(account.id)
-               .arg(account.email)
-               .arg(AuthTypeName(account.imap_auth_type)));
-
-    const bool oauth2 =
-        account.imap_auth_type == gxde::mail::models::AuthType::kOauth2Auth;
-    if (oauth2 && account.account_path.isEmpty()) {
-      append(QStringLiteral(
-          "  Skipping MailSync: GOA account has no D-Bus path for token "
-          "refresh."));
-      continue;
-    }
-    if (!oauth2 && account.password.isEmpty()) {
-      append(QStringLiteral(
-          "  Skipping MailSync: GOA did not return a password."));
-      continue;
-    }
-    if (mailsync_binary.isEmpty()) {
-      continue;
-    }
-
-    QString error;
-    gxde::mail::utils::MailsyncHandler mailsync_handler;
-    const std::vector<gxde::mail::utils::MailsyncMessage> messages =
-        mailsync_handler.FetchReceivedMessages(account, &error);
-    if (!error.isEmpty()) {
-      append(QStringLiteral("  MailSync error: %1").arg(error));
-      continue;
-    }
-
-    append(QStringLiteral("  Received messages: %1").arg(messages.size()));
-    const int listed =
-        qMin(static_cast<int>(messages.size()), kMaxListedMessages);
-    for (int i = 0; i < listed; ++i) {
-      const auto& message = messages[i];
-      const QString date =
-          QDateTime::fromSecsSinceEpoch(message.date).toString(Qt::ISODate);
-      append(QStringLiteral("    %1  %2  %3")
-                 .arg(date, message.from, message.subject));
-    }
-    if (static_cast<int>(messages.size()) > listed) {
-      append(QStringLiteral("    ... %1 more")
-                 .arg(static_cast<int>(messages.size()) - listed));
-    }
-  }
-
-  QPlainTextEdit view(log);
-  view.setReadOnly(true);
-  view.setWindowTitle(QStringLiteral("GXDE Mail - GOA / MailSync"));
-  view.resize(900, 600);
-  view.show();
-  return QApplication::exec();
+  return QGuiApplication::exec();
 }

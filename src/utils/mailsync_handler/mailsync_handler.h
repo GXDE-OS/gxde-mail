@@ -33,6 +33,23 @@ struct MailsyncMessage {
   qint64 date = 0;
 };
 
+struct MailsyncLabel {
+  QString id;
+  QString path;
+  QString role;
+  QString source;
+  int total_messages = 0;
+  std::vector<MailsyncMessage> messages;
+};
+
+struct MailsyncBody {
+  QString message_id;
+  QString subject;
+  QString from;
+  QString body;
+  bool is_plaintext = false;
+};
+
 class MailsyncHandler {
  public:
   explicit MailsyncHandler() = default;
@@ -47,6 +64,73 @@ class MailsyncHandler {
    */
   std::vector<MailsyncMessage> FetchReceivedMessages(
       const models::AccountInfo& account, QString* error);
+
+  /**
+   * @brief Reads labels and their messages from the MailSync database.
+   * @param account The account whose database should be read.
+   * @param max_messages_per_label Maximum messages per label; <= 0 means all.
+   * @param error Optional error output.
+   * @return Labels, each with its newest messages.
+   */
+  std::vector<MailsyncLabel> FetchLabelsWithMessages(
+      const models::AccountInfo& account, int max_messages_per_label,
+      QString* error);
+
+  /**
+   * @brief Loads one page of messages for a label.
+   * @param account The account.
+   * @param label The label descriptor.
+   * @param offset Number of messages to skip.
+   * @param limit Maximum messages to return.
+   * @param error Optional error output.
+   * @return A page of messages, newest first.
+   */
+  std::vector<MailsyncMessage> FetchMessagesForLabel(
+      const models::AccountInfo& account, const MailsyncLabel& label,
+      int offset, int limit, QString* error);
+
+  /**
+   * @brief Reads a message body from the MailSync cache.
+   * @param account The account whose database should be read.
+   * @param message_id The message ID.
+   * @param error Optional error output.
+   * @return The body, or an empty body with @p error set when it is not cached.
+   */
+  MailsyncBody FetchMessageBody(const models::AccountInfo& account,
+                                const QString& message_id, QString* error);
+
+  /**
+   * @brief Reads a message body, asking MailSync to fetch it from the server
+   *        when it is not in the local cache.
+   * @param account The account whose message should be read.
+   * @param message_id The message ID.
+   * @param timeout_ms Maximum time to wait for MailSync to fetch the body.
+   * @param error Optional error output.
+   * @return The body, or an empty body with @p error set on failure.
+   */
+  MailsyncBody FetchMessageBodyOnDemand(const models::AccountInfo& account,
+                                        const QString& message_id,
+                                        int timeout_ms, QString* error);
+
+  /**
+   * @brief Blocking body fetch intended for a background thread.
+   * @param account The account.
+   * @param message_id The message ID.
+   * @param token_url Local OAuth2 token endpoint URL, or empty for password
+   *                  accounts.
+   * @param timeout_ms Maximum time to wait for MailSync.
+   * @param error Optional error output.
+   * @return The fetched body, or an empty body with @p error set.
+   */
+  MailsyncBody FetchMessageBodyBlocking(const models::AccountInfo& account,
+                                        const QString& message_id,
+                                        const QString& token_url,
+                                        int timeout_ms, QString* error);
+
+  /**
+   * @brief Converts a cached HTML body to plain text for terminal display.
+   */
+  static QString BodyAsPlainText(const MailsyncBody& body);
 
   /**
    * @brief Locates the mailsync executable.

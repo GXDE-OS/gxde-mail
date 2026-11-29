@@ -15,7 +15,7 @@
  * Serves fresh GOA OAuth2 access tokens to MailSync over localhost.
  */
 
-#include "src/utils/mailsync_handler/goa_token_server.h"
+#include "src/utils/mailsync_handler/goa_token_server/goa_token_server.h"
 
 #include <QHostAddress>
 #include <QJsonDocument>

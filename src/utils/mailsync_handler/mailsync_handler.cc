@@ -20,6 +20,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -34,8 +35,10 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTextDocument>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 #include "goa_token_server/goa_token_server.h"
 #include "src/utils/goa_account_handler/goa_account_handler.h"
@@ -83,6 +86,101 @@ QString FormatFrom(const QJsonArray& from) {
     return name;
   }
   return QStringLiteral("%1 <%2>").arg(name, email);
+}
+
+/**
+ * @brief Builds a @c MailsyncMessage from the JSON stored in the Message table.
+ */
+MailsyncMessage MessageFromJson(const QJsonObject& model) {
+  MailsyncMessage message;
+  message.id = model.value(QStringLiteral("id")).toString();
+  message.subject = model.value(QStringLiteral("subject")).toString();
+  message.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
+  const QJsonValue date = model.value(QStringLiteral("date"));
+  message.date = date.isString() ? date.toString().toLongLong()
+                                 : static_cast<qint64>(date.toDouble());
+  return message;
+}
+
+/**
+ * @brief Maps a label role to the Gmail special-use flag stored on messages.
+ */
+QString FlagForRole(const QString& role) {
+  if (role == QStringLiteral("inbox")) {
+    return QStringLiteral("\\Inbox");
+  }
+  if (role == QStringLiteral("sent")) {
+    return QStringLiteral("\\Sent");
+  }
+  if (role == QStringLiteral("drafts")) {
+    return QStringLiteral("\\Draft");
+  }
+  if (role == QStringLiteral("starred")) {
+    return QStringLiteral("\\Starred");
+  }
+  if (role == QStringLiteral("important")) {
+    return QStringLiteral("\\Important");
+  }
+  if (role == QStringLiteral("trash")) {
+    return QStringLiteral("\\Trash");
+  }
+  if (role == QStringLiteral("spam")) {
+    return QStringLiteral("\\Spam");
+  }
+  if (role == QStringLiteral("all")) {
+    return QStringLiteral("\\All");
+  }
+  return {};
+}
+
+/**
+ * @brief Creates a prepared query for one page of messages in a label.
+ */
+QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
+                                 const MailsyncLabel& label, int limit,
+                                 int offset) {
+  QSqlQuery query(database);
+  if (label.source == QStringLiteral("unread")) {
+    query.prepare(
+        QStringLiteral("SELECT m.data FROM Message m "
+                       "WHERE json_extract(m.data, '$.unread') = 1 "
+                       "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+    query.addBindValue(limit);
+    query.addBindValue(offset);
+  } else if (label.source == QStringLiteral("folder")) {
+    query.prepare(
+        QStringLiteral("SELECT m.data FROM Message m "
+                       "JOIN MessageFolder mf ON mf.messageId = m.id "
+                       "WHERE mf.folderId = ? "
+                       "GROUP BY m.id "
+                       "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+    query.addBindValue(label.id);
+    query.addBindValue(limit);
+    query.addBindValue(offset);
+  } else {
+    const QString flag = FlagForRole(label.role);
+    if (!flag.isEmpty()) {
+      query.prepare(
+          QStringLiteral("SELECT m.data FROM Message m "
+                         "WHERE EXISTS (SELECT 1 FROM "
+                         "json_each(json_extract(m.data, '$.labels')) j "
+                         "WHERE j.value = ?) "
+                         "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+      query.addBindValue(flag);
+    } else {
+      query.prepare(
+          QStringLiteral("SELECT m.data FROM Message m "
+                         "JOIN MessageFolder mf ON mf.messageId = m.id "
+                         "JOIN json_each(mf.remoteXGMLabels) j "
+                         "WHERE j.value = ? "
+                         "GROUP BY m.id "
+                         "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+      query.addBindValue(label.path);
+    }
+    query.addBindValue(limit);
+    query.addBindValue(offset);
+  }
+  return query;
 }
 
 /**
@@ -295,15 +393,7 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
             continue;
           }
 
-          MailsyncMessage message;
-          message.id = model.value(QStringLiteral("id")).toString();
-          message.subject = model.value(QStringLiteral("subject")).toString();
-          message.from =
-              FormatFrom(model.value(QStringLiteral("from")).toArray());
-          const QJsonValue date = model.value(QStringLiteral("date"));
-          message.date = date.isString() ? date.toString().toLongLong()
-                                         : static_cast<qint64>(date.toDouble());
-          result.push_back(message);
+          result.push_back(MessageFromJson(model));
         }
       }
       database.close();
@@ -318,7 +408,755 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
   return result;
 }
 
+/**
+ * @brief Reads labels and their newest messages from the MailSync database.
+ */
+std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
+                                                  const QString& account_id,
+                                                  int max_messages_per_label,
+                                                  QString* error) {
+  std::vector<MailsyncLabel> result;
+  const QString database_path = config_dir + QStringLiteral("/edgehill.db");
+  if (!QFileInfo::exists(database_path)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("MailSync database not found; sync first");
+    }
+    return result;
+  }
+
+  const QString connection_name = QStringLiteral("labels_%1").arg(account_id);
+  {
+    QSqlDatabase database =
+        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
+    database.setDatabaseName(database_path);
+    if (!database.open()) {
+      if (error != nullptr) {
+        *error = QStringLiteral("could not open the MailSync database: %1")
+                     .arg(database.lastError().text());
+      }
+    } else {
+      QSqlQuery label_query(database);
+      if (!label_query.exec(QStringLiteral(
+              "SELECT id, path, role FROM Label ORDER BY path COLLATE "
+              "NOCASE"))) {
+        if (error != nullptr) {
+          *error = QStringLiteral("could not read labels: %1")
+                       .arg(label_query.lastError().text());
+        }
+      } else {
+        while (label_query.next()) {
+          MailsyncLabel label;
+          label.id = label_query.value(0).toString();
+          label.path = label_query.value(1).toString();
+          label.role = label_query.value(2).toString();
+          label.source = QStringLiteral("label");
+          if (label.path.isEmpty()) {
+            continue;
+          }
+
+          const QString flag = FlagForRole(label.role);
+          QSqlQuery message_query(database);
+          if (!flag.isEmpty()) {
+            message_query.prepare(
+                QStringLiteral("SELECT m.data FROM Message m "
+                               "WHERE EXISTS (SELECT 1 FROM "
+                               "json_each(json_extract(m.data, '$.labels')) j "
+                               "WHERE j.value = ?) "
+                               "ORDER BY m.date DESC LIMIT ?"));
+            message_query.addBindValue(flag);
+          } else {
+            message_query.prepare(
+                QStringLiteral("SELECT m.data FROM Message m "
+                               "JOIN MessageFolder mf ON mf.messageId = m.id "
+                               "JOIN json_each(mf.remoteXGMLabels) j "
+                               "WHERE j.value = ? "
+                               "GROUP BY m.id "
+                               "ORDER BY m.date DESC LIMIT ?"));
+            message_query.addBindValue(label.path);
+          }
+          message_query.addBindValue(
+              max_messages_per_label > 0 ? max_messages_per_label : -1);
+          if (!message_query.exec()) {
+            continue;
+          }
+          while (message_query.next()) {
+            const QJsonObject model =
+                QJsonDocument::fromJson(message_query.value(0).toByteArray())
+                    .object();
+            if (!model.isEmpty()) {
+              label.messages.push_back(MessageFromJson(model));
+            }
+          }
+
+          QSqlQuery count_query(database);
+          if (!flag.isEmpty()) {
+            count_query.prepare(
+                QStringLiteral("SELECT COUNT(*) FROM Message m "
+                               "WHERE EXISTS (SELECT 1 FROM "
+                               "json_each(json_extract(m.data, '$.labels')) j "
+                               "WHERE j.value = ?)"));
+            count_query.addBindValue(flag);
+          } else {
+            count_query.prepare(
+                QStringLiteral("SELECT COUNT(DISTINCT m.id) FROM Message m "
+                               "JOIN MessageFolder mf ON mf.messageId = m.id "
+                               "JOIN json_each(mf.remoteXGMLabels) j "
+                               "WHERE j.value = ?"));
+            count_query.addBindValue(label.path);
+          }
+          if (count_query.exec() && count_query.next()) {
+            label.total_messages = count_query.value(0).toInt();
+          }
+
+          result.push_back(std::move(label));
+        }
+      }
+
+      QSqlQuery folder_query(database);
+      if (folder_query.exec(QStringLiteral(
+              "SELECT id, path, role FROM Folder ORDER BY path COLLATE "
+              "NOCASE"))) {
+        while (folder_query.next()) {
+          MailsyncLabel label;
+          label.id = folder_query.value(0).toString();
+          label.path = folder_query.value(1).toString();
+          label.role = folder_query.value(2).toString();
+          label.source = QStringLiteral("folder");
+          if (label.path.isEmpty()) {
+            continue;
+          }
+
+          QSqlQuery message_query(database);
+          message_query.prepare(
+              QStringLiteral("SELECT m.data FROM Message m "
+                             "JOIN MessageFolder mf ON mf.messageId = m.id "
+                             "WHERE mf.folderId = ? "
+                             "GROUP BY m.id "
+                             "ORDER BY m.date DESC LIMIT ?"));
+          message_query.addBindValue(label.id);
+          message_query.addBindValue(
+              max_messages_per_label > 0 ? max_messages_per_label : -1);
+          if (message_query.exec()) {
+            while (message_query.next()) {
+              const QJsonObject model =
+                  QJsonDocument::fromJson(message_query.value(0).toByteArray())
+                      .object();
+              if (!model.isEmpty()) {
+                label.messages.push_back(MessageFromJson(model));
+              }
+            }
+          }
+
+          QSqlQuery count_query(database);
+          count_query.prepare(QStringLiteral(
+              "SELECT COUNT(DISTINCT mf.messageId) FROM MessageFolder mf "
+              "WHERE mf.folderId = ?"));
+          count_query.addBindValue(label.id);
+          if (count_query.exec() && count_query.next()) {
+            label.total_messages = count_query.value(0).toInt();
+          }
+
+          result.push_back(std::move(label));
+        }
+      }
+
+      MailsyncLabel unread;
+      unread.id = QStringLiteral("unread");
+      unread.path = QStringLiteral("Unread");
+      unread.role = QStringLiteral("unread");
+      unread.source = QStringLiteral("unread");
+      QSqlQuery unread_messages(database);
+      unread_messages.prepare(
+          QStringLiteral("SELECT m.data FROM Message m "
+                         "WHERE json_extract(m.data, '$.unread') = 1 "
+                         "ORDER BY m.date DESC LIMIT ?"));
+      unread_messages.addBindValue(
+          max_messages_per_label > 0 ? max_messages_per_label : -1);
+      if (unread_messages.exec()) {
+        while (unread_messages.next()) {
+          const QJsonObject model =
+              QJsonDocument::fromJson(unread_messages.value(0).toByteArray())
+                  .object();
+          if (!model.isEmpty()) {
+            unread.messages.push_back(MessageFromJson(model));
+          }
+        }
+      }
+      QSqlQuery unread_count(database);
+      unread_count.prepare(
+          QStringLiteral("SELECT COUNT(*) FROM Message m "
+                         "WHERE json_extract(m.data, '$.unread') = 1"));
+      if (unread_count.exec() && unread_count.next()) {
+        unread.total_messages = unread_count.value(0).toInt();
+      }
+      result.push_back(std::move(unread));
+
+      const auto priority = [](const QString& role) {
+        if (role == QStringLiteral("inbox")) return 0;
+        if (role == QStringLiteral("unread")) return 1;
+        if (role == QStringLiteral("all")) return 2;
+        if (role == QStringLiteral("sent")) return 3;
+        if (role == QStringLiteral("drafts")) return 4;
+        if (role == QStringLiteral("starred")) return 5;
+        if (role == QStringLiteral("important")) return 6;
+        if (role == QStringLiteral("spam")) return 7;
+        if (role == QStringLiteral("trash")) return 8;
+        if (role == QStringLiteral("snoozed")) return 9;
+        return 100;
+      };
+      std::sort(
+          result.begin(), result.end(),
+          [&priority](const MailsyncLabel& left, const MailsyncLabel& right) {
+            const int left_priority = priority(left.role);
+            const int right_priority = priority(right.role);
+            if (left_priority != right_priority) {
+              return left_priority < right_priority;
+            }
+            return left.path.compare(right.path, Qt::CaseInsensitive) < 0;
+          });
+
+      database.close();
+    }
+  }
+  QSqlDatabase::removeDatabase(connection_name);
+  return result;
+}
+
+/**
+ * @brief Reads a cached message body from the MailSync database.
+ */
+MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
+                                         const QString& message_id,
+                                         QString* error) {
+  MailsyncBody result;
+  result.message_id = message_id;
+  const QString database_path = config_dir + QStringLiteral("/edgehill.db");
+  if (!QFileInfo::exists(database_path)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("MailSync database not found; sync first");
+    }
+    return result;
+  }
+
+  const QString connection_name = QStringLiteral("body_%1").arg(message_id);
+  {
+    QSqlDatabase database =
+        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
+    database.setDatabaseName(database_path);
+    if (!database.open()) {
+      if (error != nullptr) {
+        *error = QStringLiteral("could not open the MailSync database: %1")
+                     .arg(database.lastError().text());
+      }
+    } else {
+      QSqlQuery query(database);
+      query.prepare(QStringLiteral(
+          "SELECT m.data, b.value FROM Message m "
+          "LEFT JOIN MessageBody b ON b.id = m.id WHERE m.id = ?"));
+      query.addBindValue(message_id);
+      if (!query.exec()) {
+        if (error != nullptr) {
+          *error = QStringLiteral("could not read the message: %1")
+                       .arg(query.lastError().text());
+        }
+      } else if (!query.next()) {
+        if (error != nullptr) {
+          *error = QStringLiteral("message not found");
+        }
+      } else {
+        const QJsonObject model =
+            QJsonDocument::fromJson(query.value(0).toByteArray()).object();
+        result.subject = model.value(QStringLiteral("subject")).toString();
+        result.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
+        result.is_plaintext = model.value(QStringLiteral("plaintext")).toBool();
+        result.body = query.value(1).toString();
+        if (result.body.isEmpty()) {
+          if (error != nullptr) {
+            *error = QStringLiteral("message body is not cached yet");
+          }
+        }
+      }
+      database.close();
+    }
+  }
+  QSqlDatabase::removeDatabase(connection_name);
+  return result;
+}
+
 }  // namespace
+
+std::vector<MailsyncLabel> MailsyncHandler::FetchLabelsWithMessages(
+    const models::AccountInfo& account, int max_messages_per_label,
+    QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not create the MailSync data directory");
+    }
+    return {};
+  }
+  return LoadLabelsFromDatabase(config_dir, account.id, max_messages_per_label,
+                                error);
+}
+
+std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
+    const models::AccountInfo& account, const MailsyncLabel& label, int offset,
+    int limit, QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not create the MailSync data directory");
+    }
+    return {};
+  }
+
+  const QString database_path = config_dir + QStringLiteral("/edgehill.db");
+  if (!QFileInfo::exists(database_path)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("MailSync database not found; sync first");
+    }
+    return {};
+  }
+
+  std::vector<MailsyncMessage> result;
+  const QString connection_name =
+      QStringLiteral("page_%1_%2").arg(account.id, label.id);
+  {
+    QSqlDatabase database =
+        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
+    database.setDatabaseName(database_path);
+    if (!database.open()) {
+      if (error != nullptr) {
+        *error = QStringLiteral("could not open the MailSync database: %1")
+                     .arg(database.lastError().text());
+      }
+    } else {
+      QSqlQuery query = CreateMessagePageQuery(database, label, limit, offset);
+      if (!query.exec()) {
+        if (error != nullptr) {
+          *error = QStringLiteral("could not read messages: %1")
+                       .arg(query.lastError().text());
+        }
+      } else {
+        while (query.next()) {
+          const QJsonObject model =
+              QJsonDocument::fromJson(query.value(0).toByteArray()).object();
+          if (!model.isEmpty()) {
+            result.push_back(MessageFromJson(model));
+          }
+        }
+      }
+      database.close();
+    }
+  }
+  QSqlDatabase::removeDatabase(connection_name);
+  return result;
+}
+
+MailsyncBody MailsyncHandler::FetchMessageBody(
+    const models::AccountInfo& account, const QString& message_id,
+    QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not create the MailSync data directory");
+    }
+    return {};
+  }
+  return LoadMessageBodyFromDatabase(config_dir, message_id, error);
+}
+
+MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
+    const models::AccountInfo& account, const QString& message_id,
+    int timeout_ms, QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not create the MailSync data directory");
+    }
+    return {};
+  }
+
+  MailsyncBody cached =
+      LoadMessageBodyFromDatabase(config_dir, message_id, error);
+  if (!cached.body.isEmpty()) {
+    return cached;
+  }
+  // "not cached yet" is the expected state that triggers the fetch below.
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString binary = FindMailsyncBinary();
+  if (binary.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral(
+          "mailsync binary not found; build lib/mailspring_sync or set "
+          "MAILSYNC_BIN");
+    }
+    return {};
+  }
+  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("GOA account has no IMAP or SMTP host");
+    }
+    return {};
+  }
+
+  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
+  if (oauth2 && account.account_path.isEmpty()) {
+    if (error != nullptr) {
+      *error =
+          QStringLiteral("GOA account has no D-Bus path for token refresh");
+    }
+    return {};
+  }
+  if (!oauth2 && account.password.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("GOA did not return a password");
+    }
+    return {};
+  }
+
+  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
+  const QString account_json = BuildAccountJson(account);
+
+  std::unique_ptr<GoaTokenServer> token_server;
+  if (oauth2) {
+    GoaAccountHandler goa_handler;
+    const QString account_path = account.account_path;
+    token_server = std::make_unique<GoaTokenServer>(
+        [goa_handler, account_path](int* expires_in) {
+          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
+        });
+    QString server_error;
+    if (!token_server->Start(&server_error)) {
+      if (error != nullptr) {
+        *error = QStringLiteral("could not start the GOA token endpoint: %1")
+                     .arg(server_error);
+      }
+      return {};
+    }
+  }
+
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
+  environment.insert(QStringLiteral("IDENTITY_SERVER"),
+                     QStringLiteral("http://127.0.0.1:9/unreachable"));
+  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"),
+                     QStringLiteral("1"));
+  if (token_server) {
+    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"),
+                       token_server->url());
+  }
+
+  QProcess sync;
+  sync.setProcessEnvironment(environment);
+  sync.setProcessChannelMode(QProcess::SeparateChannels);
+  sync.start(launchable,
+             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
+  if (!sync.waitForStarted(kStartTimeoutMs)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not start mailsync: %1")
+                   .arg(sync.errorString());
+    }
+    return {};
+  }
+
+  sync.write(account_json.toUtf8());
+  sync.write("\nnull\n");
+  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+    if (error != nullptr) {
+      *error = QStringLiteral("could not send the account to mailsync: %1")
+                   .arg(sync.errorString());
+    }
+    return {};
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  QElapsedTimer send_timer;
+  send_timer.start();
+  QByteArray buffer;
+  QString service_error;
+  bool need_bodies_accepted = false;
+  MailsyncBody result;
+
+  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning) {
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+    QString body_error;
+    MailsyncBody candidate =
+        LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
+    if (!candidate.body.isEmpty()) {
+      result = candidate;
+      break;
+    }
+
+    if (!need_bodies_accepted && send_timer.elapsed() >= 2000) {
+      QJsonObject packet;
+      packet.insert(QStringLiteral("type"), QStringLiteral("need-bodies"));
+      QJsonArray ids;
+      ids.append(message_id);
+      packet.insert(QStringLiteral("ids"), ids);
+      sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
+      sync.waitForBytesWritten(kStartTimeoutMs);
+      send_timer.restart();
+    }
+
+    if (sync.waitForReadyRead(200)) {
+      buffer += sync.readAllStandardOutput();
+      int newline = -1;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = buffer.left(newline).trimmed();
+        buffer.remove(0, newline + 1);
+        if (line.isEmpty()) {
+          continue;
+        }
+
+        const QJsonDocument document = QJsonDocument::fromJson(line);
+        if (!document.isObject()) {
+          continue;
+        }
+        const QJsonObject object = document.object();
+        if (object.value(QStringLiteral("type")).toString() ==
+                QStringLiteral("worker-state") &&
+            object.value(QStringLiteral("handled")).toString() ==
+                QStringLiteral("need-bodies") &&
+            object.value(QStringLiteral("interrupted")).toBool()) {
+          need_bodies_accepted = true;
+        }
+
+        const QJsonValue stream_error = object.value(QStringLiteral("error"));
+        if (!stream_error.isUndefined() && !stream_error.isNull()) {
+          service_error = stream_error.toString();
+        }
+      }
+    }
+  }
+
+  sync.terminate();
+  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+  }
+
+  if (result.body.isEmpty()) {
+    QString body_error;
+    result = LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
+  }
+  if (result.body.isEmpty()) {
+    if (error != nullptr) {
+      if (!service_error.isEmpty()) {
+        *error = QStringLiteral("mailsync: %1").arg(service_error);
+      } else {
+        *error = QStringLiteral("timed out fetching the message body");
+      }
+    }
+    return {};
+  }
+  return result;
+}
+
+MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
+    const models::AccountInfo& account, const QString& message_id,
+    const QString& token_url, int timeout_ms, QString* error) {
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString config_dir = PrepareConfigDir(account);
+  if (config_dir.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not create the MailSync data directory");
+    }
+    return {};
+  }
+
+  MailsyncBody cached =
+      LoadMessageBodyFromDatabase(config_dir, message_id, error);
+  if (!cached.body.isEmpty()) {
+    return cached;
+  }
+  if (error != nullptr) {
+    error->clear();
+  }
+
+  const QString binary = FindMailsyncBinary();
+  if (binary.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral(
+          "mailsync binary not found; build lib/mailspring_sync or set "
+          "MAILSYNC_BIN");
+    }
+    return {};
+  }
+  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("GOA account has no IMAP or SMTP host");
+    }
+    return {};
+  }
+
+  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
+  if (oauth2 && token_url.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("no OAuth2 token endpoint was provided");
+    }
+    return {};
+  }
+  if (!oauth2 && account.password.isEmpty()) {
+    if (error != nullptr) {
+      *error = QStringLiteral("GOA did not return a password");
+    }
+    return {};
+  }
+
+  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
+  const QString account_json = BuildAccountJson(account);
+
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
+  environment.insert(QStringLiteral("IDENTITY_SERVER"),
+                     QStringLiteral("http://127.0.0.1:9/unreachable"));
+  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"),
+                     QStringLiteral("1"));
+  if (!token_url.isEmpty()) {
+    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"), token_url);
+  }
+
+  QProcess sync;
+  sync.setProcessEnvironment(environment);
+  sync.setProcessChannelMode(QProcess::SeparateChannels);
+  sync.start(launchable,
+             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
+  if (!sync.waitForStarted(kStartTimeoutMs)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("could not start mailsync: %1")
+                   .arg(sync.errorString());
+    }
+    return {};
+  }
+
+  sync.write(account_json.toUtf8());
+  sync.write("\nnull\n");
+  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+    if (error != nullptr) {
+      *error = QStringLiteral("could not send the account to mailsync: %1")
+                   .arg(sync.errorString());
+    }
+    return {};
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  QElapsedTimer send_timer;
+  send_timer.start();
+  QByteArray buffer;
+  QString service_error;
+  bool need_bodies_accepted = false;
+  MailsyncBody result;
+
+  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning) {
+    QString body_error;
+    MailsyncBody candidate =
+        LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
+    if (!candidate.body.isEmpty()) {
+      result = candidate;
+      break;
+    }
+
+    if (!need_bodies_accepted && send_timer.elapsed() >= 2000) {
+      QJsonObject packet;
+      packet.insert(QStringLiteral("type"), QStringLiteral("need-bodies"));
+      QJsonArray ids;
+      ids.append(message_id);
+      packet.insert(QStringLiteral("ids"), ids);
+      sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
+      sync.waitForBytesWritten(kStartTimeoutMs);
+      send_timer.restart();
+    }
+
+    if (sync.waitForReadyRead(200)) {
+      buffer += sync.readAllStandardOutput();
+      int newline = -1;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = buffer.left(newline).trimmed();
+        buffer.remove(0, newline + 1);
+        if (line.isEmpty()) {
+          continue;
+        }
+
+        const QJsonDocument document = QJsonDocument::fromJson(line);
+        if (!document.isObject()) {
+          continue;
+        }
+        const QJsonObject object = document.object();
+        if (object.value(QStringLiteral("type")).toString() ==
+                QStringLiteral("worker-state") &&
+            object.value(QStringLiteral("handled")).toString() ==
+                QStringLiteral("need-bodies") &&
+            object.value(QStringLiteral("interrupted")).toBool()) {
+          need_bodies_accepted = true;
+        }
+
+        const QJsonValue stream_error = object.value(QStringLiteral("error"));
+        if (!stream_error.isUndefined() && !stream_error.isNull()) {
+          service_error = stream_error.toString();
+        }
+      }
+    }
+  }
+
+  sync.terminate();
+  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
+    sync.kill();
+    sync.waitForFinished(kTerminateTimeoutMs);
+  }
+
+  if (result.body.isEmpty()) {
+    QString body_error;
+    result = LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
+  }
+  if (result.body.isEmpty()) {
+    if (error != nullptr) {
+      if (!service_error.isEmpty()) {
+        *error = QStringLiteral("mailsync: %1").arg(service_error);
+      } else {
+        *error = QStringLiteral("timed out fetching the message body");
+      }
+    }
+    return {};
+  }
+  return result;
+}
+
+QString MailsyncHandler::BodyAsPlainText(const MailsyncBody& body) {
+  if (body.is_plaintext) {
+    return body.body;
+  }
+  QTextDocument document;
+  document.setHtml(body.body);
+  return document.toPlainText();
+}
 
 QString MailsyncHandler::FindMailsyncBinary() {
   QStringList candidates;
