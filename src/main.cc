@@ -38,8 +38,6 @@ int main(int argc, char* argv[]) {
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
 
   gxde::mail::controllers::MailController controller;
-  controller.refresh();
-  qInfo() << "MailController refresh finished";
 
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty(QStringLiteral("mailController"),
@@ -49,5 +47,10 @@ int main(int argc, char* argv[]) {
   if (engine.rootObjects().isEmpty()) {
     return 1;
   }
+
+  // Show the cached mail first, then sync with the server; both run in the
+  // background so the window is up at once.
+  controller.reload();
+  controller.refresh();
   return QGuiApplication::exec();
 }

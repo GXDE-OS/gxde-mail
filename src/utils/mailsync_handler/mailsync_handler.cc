@@ -36,6 +36,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTextDocument>
+#include <QThread>
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -296,6 +297,17 @@ int SyncTimeoutMs() {
 }
 
 /**
+ * @brief Makes a database connection name unique to the calling thread.
+ *
+ * The controller reads the database from a worker thread while the GUI thread
+ * may read it too; a shared name would make one replace the other.
+ */
+QString ThreadConnectionName(const QString& base) {
+  return QStringLiteral("%1@%2").arg(base).arg(
+      reinterpret_cast<quintptr>(QThread::currentThreadId()));
+}
+
+/**
  * @brief Records an error object written to MailSync's stdout.
  */
 void CaptureServiceError(const QByteArray& raw_line, QString* service_error) {
@@ -333,7 +345,8 @@ std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
     return result;
   }
 
-  const QString connection_name = QStringLiteral("mailsync_%1").arg(account_id);
+  const QString connection_name =
+      ThreadConnectionName(QStringLiteral("mailsync_%1").arg(account_id));
   {
     QSqlDatabase database =
         QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
@@ -424,7 +437,8 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
     return result;
   }
 
-  const QString connection_name = QStringLiteral("labels_%1").arg(account_id);
+  const QString connection_name =
+      ThreadConnectionName(QStringLiteral("labels_%1").arg(account_id));
   {
     QSqlDatabase database =
         QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
@@ -638,7 +652,8 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
     return result;
   }
 
-  const QString connection_name = QStringLiteral("body_%1").arg(message_id);
+  const QString connection_name =
+      ThreadConnectionName(QStringLiteral("body_%1").arg(message_id));
   {
     QSqlDatabase database =
         QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
@@ -727,7 +742,7 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchMessagesForLabel(
 
   std::vector<MailsyncMessage> result;
   const QString connection_name =
-      QStringLiteral("page_%1_%2").arg(account.id, label.id);
+      ThreadConnectionName(QStringLiteral("page_%1_%2").arg(account.id, label.id));
   {
     QSqlDatabase database =
         QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
@@ -1188,7 +1203,8 @@ QString MailsyncHandler::FindMailsyncBinary() {
 }
 
 std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
-    const models::AccountInfo& account, QString* error) {
+    const models::AccountInfo& account, QString* error,
+    const std::atomic_bool* cancel) {
   if (error != nullptr) {
     error->clear();
   }
@@ -1315,7 +1331,11 @@ std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
   timer.start();
   const int timeout_ms = SyncTimeoutMs();
 
-  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning) {
+  const auto cancelled = [cancel]() {
+    return cancel != nullptr && cancel->load();
+  };
+  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning &&
+         !cancelled()) {
     QCoreApplication::processEvents();
     if (!sync.waitForReadyRead(200)) {
       continue;

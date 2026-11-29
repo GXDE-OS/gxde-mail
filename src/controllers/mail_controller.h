@@ -18,9 +18,12 @@
 #ifndef SRC_CONTROLLERS_MAIL_CONTROLLER_H_
 #define SRC_CONTROLLERS_MAIL_CONTROLLER_H_
 
+#include <QFuture>
 #include <QObject>
 #include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -39,6 +42,10 @@ class MailController : public QObject {
   Q_PROPERTY(QVariantList labels READ labels NOTIFY labelsChanged)
   Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
   Q_PROPERTY(bool hasMoreMessages READ hasMoreMessages NOTIFY messagesChanged)
+  Q_PROPERTY(int messageCount READ messageCount NOTIFY messagesChanged)
+  // Changes whenever the message list is replaced rather than appended to.
+  Q_PROPERTY(int messagesGeneration READ messagesGeneration NOTIFY
+                 messagesChanged)
   Q_PROPERTY(int accountIndex READ accountIndex WRITE setAccountIndex NOTIFY
                  accountIndexChanged)
   Q_PROPERTY(int labelIndex READ labelIndex WRITE setLabelIndex NOTIFY
@@ -48,6 +55,8 @@ class MailController : public QObject {
   Q_PROPERTY(QString subject READ subject NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString sender READ sender NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString dateText READ dateText NOTIFY selectedMessageChanged)
+  // Seconds since the epoch; 0 when nothing is selected.
+  Q_PROPERTY(qint64 date READ date NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString body READ body NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString bodyHtml READ bodyHtml NOTIFY selectedMessageChanged)
   Q_PROPERTY(
@@ -57,17 +66,21 @@ class MailController : public QObject {
 
  public:
   explicit MailController(QObject* parent = nullptr);
+  ~MailController() override;
 
   QVariantList accounts() const;
   QVariantList labels() const;
   QVariantList messages() const;
   bool hasMoreMessages() const;
+  int messageCount() const;
+  int messagesGeneration() const;
   int accountIndex() const;
   int labelIndex() const;
   int messageIndex() const;
   QString subject() const;
   QString sender() const;
   QString dateText() const;
+  qint64 date() const;
   QString body() const;
   QString bodyHtml() const;
   bool bodyIsPlaintext() const;
@@ -80,18 +93,33 @@ class MailController : public QObject {
 
   /**
    * @brief Fetches GOA accounts, syncs MailSync, and reloads the QML data.
+   *
+   * Runs in the background; the selection is kept when the data comes back.
+   * Asked for while another load runs, it starts once that one is done.
    */
   Q_INVOKABLE void refresh();
 
   /**
    * @brief Reloads accounts and labels from the MailSync cache without syncing.
+   *
+   * Runs in the background, like refresh().
    */
   Q_INVOKABLE void reload();
 
   /**
    * @brief Appends the next page of messages for the current label.
+   *
+   * Reads the page on a worker thread; does nothing while a page is loading.
    */
   Q_INVOKABLE void loadMoreMessages();
+
+  /**
+   * @brief Returns the messages from @p start on.
+   *
+   * Lets QML convert only the messages it has not seen, instead of the whole
+   * list that the messages property hands over.
+   */
+  Q_INVOKABLE QVariantList messageSlice(int start) const;
 
  signals:
   void accountsChanged();
@@ -111,7 +139,25 @@ class MailController : public QObject {
     QString sync_error;
   };
 
-  void LoadAccounts(bool sync);
+  /**
+   * @brief Starts loading the accounts on a worker thread.
+   * @param sync Whether MailSync syncs each account with its server first.
+   */
+  void StartLoad(bool sync);
+
+  /**
+   * @brief Fetches the GOA accounts and reads their labels; runs on a worker
+   *        thread.
+   */
+  static std::vector<AccountEntry> LoadEntries(
+      bool sync, std::shared_ptr<std::atomic_bool> cancel,
+      const std::function<void(const QString&)>& report);
+
+  /**
+   * @brief Shows freshly loaded accounts, keeping the selected account, label
+   *        and message where they still exist.
+   */
+  void ApplyEntries(std::vector<AccountEntry> entries);
   void RebuildLabels();
   void RebuildMessages();
   void LoadSelectedBody();
@@ -134,6 +180,19 @@ class MailController : public QObject {
   bool busy_ = false;
   bool body_fetch_in_progress_ = false;
   bool loading_more_ = false;
+  int messages_generation_ = 0;
+  // A load (and maybe a sync) runs on a worker thread.
+  bool load_in_progress_ = false;
+  bool syncing_ = false;
+  // refresh() was asked for while a load ran.
+  bool pending_sync_ = false;
+  // The selected body is not cached; it is fetched once the sync is done, so
+  // two MailSync processes never work on one database.
+  bool body_fetch_pending_ = false;
+  // Tells the worker to stop waiting for MailSync, e.g. when quitting.
+  std::shared_ptr<std::atomic_bool> cancel_ =
+      std::make_shared<std::atomic_bool>(false);
+  QFuture<std::vector<AccountEntry>> load_future_;
   std::unique_ptr<utils::GoaTokenServer> token_server_;
 };
 

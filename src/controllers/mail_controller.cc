@@ -21,6 +21,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFutureWatcher>
+#include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtConcurrent/QtConcurrent>
@@ -45,6 +46,12 @@ struct BodyFetchResult {
 
 MailController::MailController(QObject* parent) : QObject(parent) {}
 
+MailController::~MailController() {
+  // Do not keep the application waiting for MailSync on quit.
+  cancel_->store(true);
+  load_future_.waitForFinished();
+}
+
 QVariantList MailController::accounts() const { return accounts_; }
 
 QVariantList MailController::labels() const { return labels_; }
@@ -62,6 +69,22 @@ bool MailController::hasMoreMessages() const {
   const utils::MailsyncLabel& label =
       account_entries_[account_index_].labels[label_index_];
   return messages_.size() < label.total_messages;
+}
+
+int MailController::messageCount() const {
+  return static_cast<int>(messages_.size());
+}
+
+int MailController::messagesGeneration() const { return messages_generation_; }
+
+QVariantList MailController::messageSlice(int start) const {
+  if (start <= 0) {
+    return messages_;
+  }
+  if (start >= messages_.size()) {
+    return {};
+  }
+  return messages_.mid(start);
 }
 
 int MailController::accountIndex() const { return account_index_; }
@@ -104,6 +127,16 @@ QString MailController::dateText() const {
         .toString();
   }
   return {};
+}
+
+qint64 MailController::date() const {
+  if (message_index_ >= 0 && message_index_ < messages_.size()) {
+    return messages_[message_index_]
+        .toMap()
+        .value(QStringLiteral("date"))
+        .toLongLong();
+  }
+  return 0;
 }
 
 QString MailController::body() const { return body_.body; }
@@ -176,14 +209,14 @@ void MailController::refresh() {
   if (body_fetch_in_progress_) {
     return;
   }
-  LoadAccounts(true);
+  StartLoad(true);
 }
 
 void MailController::reload() {
   if (body_fetch_in_progress_) {
     return;
   }
-  LoadAccounts(false);
+  StartLoad(false);
 }
 
 void MailController::loadMoreMessages() {
@@ -193,36 +226,64 @@ void MailController::loadMoreMessages() {
   loading_more_ = true;
 
   const models::AccountInfo info = account_entries_[account_index_].info;
-  utils::MailsyncLabel& label =
+  const utils::MailsyncLabel& current =
       account_entries_[account_index_].labels[label_index_];
+  // The worker needs the label's identity, not its messages.
+  utils::MailsyncLabel label;
+  label.id = current.id;
+  label.path = current.path;
+  label.role = current.role;
+  label.source = current.source;
+  label.total_messages = current.total_messages;
   const int offset = static_cast<int>(messages_.size());
+  const int generation = messages_generation_;
 
-  utils::MailsyncHandler handler;
-  QString error;
-  const std::vector<utils::MailsyncMessage> page =
-      handler.FetchMessagesForLabel(info, label, offset, 50, &error);
-  if (!error.isEmpty()) {
-    SetStatus(QStringLiteral("Could not load more: %1").arg(error));
-    loading_more_ = false;
-    return;
-  }
+  struct PageResult {
+    std::vector<utils::MailsyncMessage> messages;
+    QString error;
+  };
+  auto* watcher = new QFutureWatcher<PageResult>(this);
+  connect(watcher, &QFutureWatcher<PageResult>::finished, this,
+          [this, watcher, generation, offset]() {
+            const PageResult result = watcher->result();
+            watcher->deleteLater();
+            loading_more_ = false;
 
-  qDebug().noquote() << QStringLiteral(
-                            "Loaded %1 more messages at offset %2 (total %3)")
-                            .arg(page.size())
-                            .arg(offset)
-                            .arg(label.total_messages);
+            // The list was replaced, or another page came in, meanwhile.
+            if (generation != messages_generation_ ||
+                offset != static_cast<int>(messages_.size())) {
+              return;
+            }
+            if (!result.error.isEmpty()) {
+              SetStatus(QStringLiteral("Could not load more: %1")
+                            .arg(result.error));
+              return;
+            }
 
-  for (const utils::MailsyncMessage& message : page) {
-    messages_.push_back(MessageToVariant(message));
-    label.messages.push_back(message);
-  }
-  if (page.empty()) {
-    label.total_messages = static_cast<int>(messages_.size());
-  }
-
-  loading_more_ = false;
-  emit messagesChanged();
+            utils::MailsyncLabel& label =
+                account_entries_[account_index_].labels[label_index_];
+            qDebug().noquote()
+                << QStringLiteral(
+                       "Loaded %1 more messages at offset %2 (total %3)")
+                       .arg(result.messages.size())
+                       .arg(offset)
+                       .arg(label.total_messages);
+            for (const utils::MailsyncMessage& message : result.messages) {
+              messages_.push_back(MessageToVariant(message));
+              label.messages.push_back(message);
+            }
+            if (result.messages.empty()) {
+              label.total_messages = static_cast<int>(messages_.size());
+            }
+            emit messagesChanged();
+          });
+  watcher->setFuture(QtConcurrent::run([info, label, offset]() {
+    PageResult result;
+    utils::MailsyncHandler handler;
+    result.messages =
+        handler.FetchMessagesForLabel(info, label, offset, 50, &result.error);
+    return result;
+  }));
 }
 
 QVariantMap MailController::AccountToVariant(
@@ -261,20 +322,55 @@ QVariantMap MailController::MessageToVariant(
   return result;
 }
 
-void MailController::LoadAccounts(bool sync) {
+void MailController::StartLoad(bool sync) {
+  if (load_in_progress_) {
+    pending_sync_ = pending_sync_ || sync;
+    return;
+  }
+  load_in_progress_ = true;
+  syncing_ = sync;
   SetBusy(true);
-  SetStatus(QStringLiteral("Fetching GOA accounts..."));
-  QCoreApplication::processEvents();
+  SetStatus(sync ? QStringLiteral("Syncing...")
+                 : QStringLiteral("Loading cached mail..."));
 
-  account_entries_.clear();
-  accounts_.clear();
-  labels_.clear();
-  messages_.clear();
-  account_index_ = -1;
-  label_index_ = -1;
-  message_index_ = -1;
-  body_ = {};
+  // Status lines from the worker go through the event loop.
+  QPointer<MailController> self(this);
+  auto report = [self](const QString& status) {
+    QMetaObject::invokeMethod(
+        qApp,
+        [self, status]() {
+          if (self) {
+            self->SetStatus(status);
+          }
+        },
+        Qt::QueuedConnection);
+  };
 
+  auto* watcher = new QFutureWatcher<std::vector<AccountEntry>>(this);
+  connect(watcher, &QFutureWatcher<std::vector<AccountEntry>>::finished, this,
+          [this, watcher]() {
+            std::vector<AccountEntry> entries = watcher->result();
+            watcher->deleteLater();
+            load_in_progress_ = false;
+            syncing_ = false;
+            ApplyEntries(std::move(entries));
+
+            if (pending_sync_) {
+              pending_sync_ = false;
+              StartLoad(true);
+            }
+          });
+  load_future_ = QtConcurrent::run(&MailController::LoadEntries, sync,
+                                   cancel_, report);
+  watcher->setFuture(load_future_);
+}
+
+std::vector<MailController::AccountEntry> MailController::LoadEntries(
+    bool sync, std::shared_ptr<std::atomic_bool> cancel,
+    const std::function<void(const QString&)>& report) {
+  std::vector<AccountEntry> entries;
+
+  report(QStringLiteral("Fetching GOA accounts..."));
   utils::GoaAccountHandler goa_handler;
   const std::vector<models::AccountInfo> infos = goa_handler.FetchGOAAccounts();
 
@@ -282,6 +378,9 @@ void MailController::LoadAccounts(bool sync) {
   utils::MailsyncHandler mailsync_handler;
 
   for (const models::AccountInfo& info : infos) {
+    if (cancel->load()) {
+      break;
+    }
     AccountEntry entry;
     entry.info = info;
 
@@ -290,10 +389,9 @@ void MailController::LoadAccounts(bool sync) {
         !mailsync_binary.isEmpty() &&
         (oauth2 ? !info.account_path.isEmpty() : !info.password.isEmpty());
     if (sync && can_sync) {
-      SetStatus(QStringLiteral("Syncing %1...").arg(info.email));
-      QCoreApplication::processEvents();
+      report(QStringLiteral("Syncing %1...").arg(info.email));
       QString sync_error;
-      mailsync_handler.FetchReceivedMessages(info, &sync_error);
+      mailsync_handler.FetchReceivedMessages(info, &sync_error, cancel.get());
       if (!sync_error.isEmpty()) {
         entry.sync_error = sync_error;
       }
@@ -309,26 +407,104 @@ void MailController::LoadAccounts(bool sync) {
     if (!labels_error.isEmpty() && entry.sync_error.isEmpty()) {
       entry.sync_error = labels_error;
     }
+    entries.push_back(std::move(entry));
+  }
+  return entries;
+}
 
-    QVariantMap account = AccountToVariant(info);
+void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
+  // Remember the selection by ID; the indexes change with the new data.
+  const auto string_at = [](const QVariantList& list, int index,
+                            const QString& key) {
+    return index >= 0 && index < list.size()
+               ? list[index].toMap().value(key).toString()
+               : QString();
+  };
+  const QString account_id =
+      string_at(accounts_, account_index_, QStringLiteral("id"));
+  const QString label_id = string_at(labels_, label_index_, QStringLiteral("id"));
+  const QString message_id =
+      string_at(messages_, message_index_, QStringLiteral("id"));
+  const bool first_load = account_entries_.empty();
+
+  account_entries_ = std::move(entries);
+  accounts_.clear();
+  QString first_error;
+  for (const AccountEntry& entry : account_entries_) {
+    QVariantMap account = AccountToVariant(entry.info);
     account.insert(QStringLiteral("error"), entry.sync_error);
     accounts_.push_back(account);
-    account_entries_.push_back(std::move(entry));
+    if (first_error.isEmpty() && !entry.sync_error.isEmpty()) {
+      first_error = entry.sync_error;
+    }
   }
 
-  SetStatus(QStringLiteral("Ready"));
+  // Account: the same one, else the first.
+  account_index_ = account_entries_.empty() ? -1 : 0;
+  for (int i = 0; i < static_cast<int>(account_entries_.size()); ++i) {
+    if (account_entries_[i].info.id == account_id) {
+      account_index_ = i;
+      break;
+    }
+  }
+
+  // Label: the same one, else the inbox, else the first.
+  labels_.clear();
+  label_index_ = -1;
+  if (account_index_ >= 0) {
+    const auto& labels = account_entries_[account_index_].labels;
+    int inbox = -1;
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+      labels_.push_back(LabelToVariant(labels[i]));
+      if (labels[i].id == label_id && !label_id.isEmpty()) {
+        label_index_ = i;
+      }
+      if (inbox < 0 && labels[i].role == QStringLiteral("inbox")) {
+        inbox = i;
+      }
+    }
+    if (label_index_ < 0 && !labels.empty()) {
+      label_index_ = inbox >= 0 ? inbox : 0;
+    }
+  }
+
+  // Message: the same one; on the first load, the newest.
+  messages_.clear();
+  ++messages_generation_;
+  const int old_message_index = message_index_;
+  message_index_ = -1;
+  if (label_index_ >= 0) {
+    const auto& label = account_entries_[account_index_].labels[label_index_];
+    for (int i = 0; i < static_cast<int>(label.messages.size()); ++i) {
+      messages_.push_back(MessageToVariant(label.messages[i]));
+      if (label.messages[i].id == message_id && !message_id.isEmpty()) {
+        message_index_ = i;
+      }
+    }
+  }
+  const bool same_message = message_index_ >= 0;
+  if (!same_message && (first_load || old_message_index < 0) &&
+      !messages_.isEmpty()) {
+    message_index_ = 0;
+  }
+
+  SetStatus(first_error.isEmpty() ? QStringLiteral("Ready") : first_error);
   SetBusy(false);
   emit accountsChanged();
-  emit labelsChanged();
-  emit messagesChanged();
-  emit selectedMessageChanged();
   emit accountIndexChanged();
+  emit labelsChanged();
   emit labelIndexChanged();
+  emit messagesChanged();
   emit messageIndexChanged();
 
-  if (!account_entries_.empty()) {
-    account_index_ = -1;
-    setAccountIndex(0);
+  if (same_message) {
+    // The reader keeps showing the body; fetch it now if it waited for the
+    // sync.
+    if (body_fetch_pending_) {
+      LoadSelectedBody();
+    }
+  } else {
+    LoadSelectedBody();
   }
 
   qInfo().noquote() << QStringLiteral(
@@ -343,6 +519,7 @@ void MailController::RebuildLabels() {
   labels_.clear();
   label_index_ = -1;
   messages_.clear();
+  ++messages_generation_;
   message_index_ = -1;
   body_ = {};
 
@@ -375,6 +552,7 @@ void MailController::RebuildLabels() {
 
 void MailController::RebuildMessages() {
   messages_.clear();
+  ++messages_generation_;
   message_index_ = -1;
   body_ = {};
 
@@ -401,6 +579,7 @@ void MailController::RebuildMessages() {
 
 void MailController::LoadSelectedBody() {
   body_ = {};
+  body_fetch_pending_ = false;
   if (account_index_ < 0 ||
       account_index_ >= static_cast<int>(account_entries_.size()) ||
       message_index_ < 0 || message_index_ >= messages_.size()) {
@@ -427,8 +606,19 @@ void MailController::LoadSelectedBody() {
   body_.message_id = message_id;
   body_.subject = message.value(QStringLiteral("subject")).toString();
   body_.from = message.value(QStringLiteral("from")).toString();
-  body_.body = QStringLiteral("Fetching message body...");
   body_.is_plaintext = true;
+
+  if (syncing_) {
+    // MailSync is syncing this database; ApplyEntries() fetches the body
+    // once it is done.
+    body_fetch_pending_ = true;
+    body_.body = QStringLiteral("Waiting for the sync to finish...");
+    emit selectedMessageChanged();
+    return;
+  }
+  body_fetch_pending_ = false;
+
+  body_.body = QStringLiteral("Fetching message body...");
   emit selectedMessageChanged();
 
   body_fetch_in_progress_ = true;

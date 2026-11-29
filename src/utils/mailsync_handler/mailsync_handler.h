@@ -18,6 +18,7 @@
 #ifndef SRC_UTILS_MAILSYNC_HANDLER_MAILSYNC_HANDLER_H_
 #define SRC_UTILS_MAILSYNC_HANDLER_MAILSYNC_HANDLER_H_
 
+#include <atomic>
 #include <vector>
 
 #include "src/models/account_configuration/account_info.h"
@@ -59,11 +60,13 @@ class MailsyncHandler {
    *        in the Inbox.
    * @param account The account to synchronise.
    * @param error   Optional error output.
+   * @param cancel  Optional flag; setting it stops waiting for MailSync early.
    * @return Received messages, newest first. Empty when MailSync is
    *         unavailable or the account cannot be synchronised.
    */
   std::vector<MailsyncMessage> FetchReceivedMessages(
-      const models::AccountInfo& account, QString* error);
+      const models::AccountInfo& account, QString* error,
+      const std::atomic_bool* cancel = nullptr);
 
   /**
    * @brief Reads labels and their messages from the MailSync database.

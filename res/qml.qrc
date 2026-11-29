@@ -1,5 +1,13 @@
 <RCC version="1.0">
   <qresource prefix="/">
     <file>qml/main.qml</file>
+    <file>qml/components/qmldir</file>
+    <file>qml/components/FolderPane.qml</file>
+    <file>qml/components/LetterAvatar.qml</file>
+    <file>qml/components/MailStyle.qml</file>
+    <file>qml/components/MailUtils.js</file>
+    <file>qml/components/MessagePane.qml</file>
+    <file>qml/components/ReaderPane.qml</file>
+    <file>qml/components/SmoothScroller.qml</file>
   </qresource>
 </RCC>

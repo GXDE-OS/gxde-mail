@@ -1,0 +1,6 @@
+singleton MailStyle 1.0 MailStyle.qml
+FolderPane 1.0 FolderPane.qml
+LetterAvatar 1.0 LetterAvatar.qml
+MessagePane 1.0 MessagePane.qml
+ReaderPane 1.0 ReaderPane.qml
+SmoothScroller 1.0 SmoothScroller.qml

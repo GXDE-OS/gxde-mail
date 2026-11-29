@@ -1,0 +1,230 @@
+/*
+ * Copyright (C) 2026 CharOfString <root@charofstring.cc>
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program. If not, see <https://www.gnu.org/licenses/>.
+ * -----------------------------------------------------------------------------
+ * Shows the selected message.  It lies on the content card, like the
+ * message list.
+ * -----------------------------------------------------------------------------
+ * Contains source code from GXDE AI See.
+ */
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Gxde
+import QtQuick.Layouts
+import QtWebEngine
+
+import "."
+import "MailUtils.js" as MailUtils
+
+Item {
+  id: pane
+
+  readonly property bool hasMessage: mailController.messageIndex >= 0
+  readonly property var address: MailUtils.parseAddress(mailController.sender)
+
+  function loadBody() {
+    bodyView.loadHtml(mailController.bodyHtml, "about:blank")
+  }
+
+  Connections {
+    target: mailController
+
+    function onSelectedMessageChanged() {
+      pane.loadBody()
+    }
+  }
+
+  ColumnLayout {
+    anchors.fill: parent
+    spacing: 0
+    visible: pane.hasMessage
+
+    // Header: the subject, like the conversation title of the other GXDE apps.
+    Item {
+      Layout.fillWidth: true
+      Layout.preferredHeight: MailStyle.headerHeight - 1
+
+      Label {
+        id: subjectLabel
+
+        anchors.left: parent.left
+        anchors.leftMargin: 28
+        anchors.right: parent.right
+        anchors.rightMargin: 20
+        anchors.verticalCenter: parent.verticalCenter
+        text: mailController.subject || qsTr("(No subject)")
+        font.pixelSize: 16
+        font.weight: Font.Bold
+        color: MailStyle.text
+        elide: Text.ElideRight
+
+        HoverHandler {
+          id: subjectHover
+        }
+
+        ToolTip.visible: subjectHover.hovered && truncated
+        ToolTip.delay: 600
+        ToolTip.text: text
+      }
+    }
+
+    Rectangle {
+      Layout.fillWidth: true
+      Layout.preferredHeight: 1
+      color: MailStyle.border
+    }
+
+    // Sender.
+    RowLayout {
+      Layout.fillWidth: true
+      Layout.leftMargin: 28
+      Layout.rightMargin: 24
+      Layout.topMargin: 18
+      Layout.bottomMargin: 10
+      spacing: 12
+
+      LetterAvatar {
+        Layout.preferredWidth: 38
+        Layout.preferredHeight: 38
+        name: pane.address.name
+        colorKey: pane.address.email || pane.address.name
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 3
+
+        Label {
+          Layout.fillWidth: true
+          text: pane.address.name || qsTr("(Unknown sender)")
+          font.pixelSize: 14
+          font.weight: Font.DemiBold
+          color: MailStyle.text
+          elide: Text.ElideRight
+        }
+
+        Label {
+          Layout.fillWidth: true
+          text: pane.address.email
+          visible: text.length > 0 && text !== pane.address.name
+          font.pixelSize: 12
+          color: MailStyle.tertiaryText
+          elide: Text.ElideRight
+        }
+      }
+
+      Label {
+        Layout.alignment: Qt.AlignTop
+        Layout.topMargin: 2
+        text: mailController.date > 0 ? MailUtils.longDate(mailController.date, Qt.locale())
+                                      : mailController.dateText
+        font.pixelSize: 12
+        color: MailStyle.tertiaryText
+      }
+    }
+
+    // The body.  Mail is written for a white page, so it gets a white sheet
+    // where the card is not plain white: the dark theme, or a background
+    // picture showing through.
+    Rectangle {
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.leftMargin: MailStyle.bodySheet ? 20 : 12
+      Layout.rightMargin: MailStyle.bodySheet ? 20 : 4
+      Layout.bottomMargin: MailStyle.bodySheet ? 20 : 0
+      radius: MailStyle.bodySheet ? 10 : 0
+      color: "#ffffff"
+
+      WebEngineView {
+        id: bodyView
+
+        anchors.fill: parent
+        anchors.margins: MailStyle.bodySheet ? 8 : 0
+        backgroundColor: "#ffffff"
+        visible: mailController.bodyHtml.length > 0
+        settings.javascriptEnabled: false
+        settings.pluginsEnabled: false
+        settings.localContentCanAccessRemoteUrls: false
+        settings.localContentCanAccessFileUrls: false
+        settings.autoLoadImages: true
+
+        onNavigationRequested: function(request) {
+          const url = String(request.url)
+          const scheme = url.substring(0, url.indexOf(":")).toLowerCase()
+          if (scheme === "http" || scheme === "https" || scheme === "mailto") {
+            Qt.openUrlExternally(url)
+            request.reject()
+            return
+          }
+          request.accept()
+        }
+
+        Component.onCompleted: pane.loadBody()
+      }
+
+      ColumnLayout {
+        anchors.centerIn: parent
+        visible: mailController.bodyHtml.length === 0
+        spacing: 10
+
+        BusyIndicator {
+          Layout.alignment: Qt.AlignHCenter
+          Layout.preferredWidth: 28
+          Layout.preferredHeight: 28
+          running: mailController.busy
+          visible: running
+        }
+
+        Label {
+          Layout.alignment: Qt.AlignHCenter
+          text: mailController.busy ? qsTr("Loading message…")
+                                    : qsTr("No message body available")
+          color: "#8e8e90"
+        }
+      }
+    }
+  }
+
+  // Nothing selected.
+  ColumnLayout {
+    anchors.centerIn: parent
+    visible: !pane.hasMessage
+    spacing: 12
+
+    GXThemeIcon {
+      Layout.alignment: Qt.AlignHCenter
+      Layout.preferredWidth: 88
+      Layout.preferredHeight: 88
+      name: "internet-mail"
+      fallbackName: "mail-message"
+      opacity: 0.3
+    }
+
+    Label {
+      Layout.alignment: Qt.AlignHCenter
+      text: qsTr("Select a message to read")
+      font.pixelSize: 15
+      color: MailStyle.secondaryText
+    }
+
+    Label {
+      Layout.alignment: Qt.AlignHCenter
+      text: qsTr("↑ ↓ to move between messages · Ctrl+F to search")
+      font.pixelSize: 12
+      color: MailStyle.tertiaryText
+    }
+  }
+}
