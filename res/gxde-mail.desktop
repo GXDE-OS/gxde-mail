@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=GXDE Mail
+Name[ar]=بريد GXDE
+Name[es]=Correo de GXDE
+Name[fr]=Courrier GXDE
+Name[ja]=GXDE メール
+Name[ko]=GXDE 메일
+Name[ru]=Почта GXDE
+Name[zh_CN]=GXDE 邮件
+Name[zh_HK]=GXDE 郵件
+Comment=A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.
+Comment[ar]=عميل بريد لـ GXDE، مبني على حسابات GNOME على الإنترنت وMailspring Sync.
+Comment[es]=Un cliente de correo para GXDE, basado en Cuentas en línea de GNOME y Mailspring Sync.
+Comment[fr]=Un client de messagerie pour GXDE, basé sur les Comptes en ligne GNOME et Mailspring Sync.
+Comment[ja]=GNOME オンラインアカウントと Mailspring Sync をベースにした、GXDE 用のメールクライアントです。
+Comment[ko]=GNOME 온라인 계정과 Mailspring Sync를 기반으로 한 GXDE용 메일 클라이언트입니다.
+Comment[ru]=Почтовый клиент для GXDE на основе сетевых учётных записей GNOME и Mailspring Sync.
+Comment[zh_CN]=基于 GNOME 在线账户和 Mailspring Sync 的 GXDE 邮件客户端。
+Comment[zh_HK]=基於 GNOME 網上帳戶及 Mailspring Sync 的 GXDE 郵件客戶端。
+Exec=gxde_mail
+Icon=internet-mail
+Terminal=false
+Categories=Network;Email;
+Keywords=Mail;E-mail;Email;Inbox;
+StartupNotify=true

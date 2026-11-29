@@ -17,6 +17,7 @@
 
 #include <QDebug>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -32,6 +33,10 @@
 int main(int argc, char* argv[]) {
   absl::InitializeLog();
   QtWebEngineQuick::initialize();
+  // The Wayland app ID, by which the dock finds res/gxde-mail.desktop and its
+  // icon.  Before the application exists, so that Qt registers it with the
+  // XDG portal before anything else talks to the portal.
+  QGuiApplication::setDesktopFileName(QStringLiteral("gxde-mail"));
   QGuiApplication app(argc, argv);
 
   // Before anything asks for a translation, including the QML.
@@ -46,6 +51,10 @@ int main(int argc, char* argv[]) {
   // ~/.local/share/gxde_mail MailSync cache.
   QGuiApplication::setApplicationDisplayName(
       QCoreApplication::translate("main", "GXDE Mail"));
+  // The theme's mail icon until GXDE Mail has its own.
+  QGuiApplication::setWindowIcon(
+      QIcon::fromTheme(QStringLiteral("internet-mail"),
+                       QIcon::fromTheme(QStringLiteral("mail-client"))));
 
   QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
