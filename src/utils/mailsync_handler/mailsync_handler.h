@@ -36,6 +36,11 @@ struct MailsyncMessage {
   QString from;
   QString subject;
   qint64 date = 0;
+  // Gmail's labels on it, as X-GM-LABELS has them: the paths of the user's
+  // labels, and \Inbox, \Important and the like.
+  QStringList labels;
+  // The IDs of the folders it is in.
+  QStringList folder_ids;
 };
 
 struct MailsyncLabel {
@@ -218,6 +223,12 @@ class MailsyncHandler {
    * modified UTF-7 is returned unchanged.
    */
   static QString DecodeFolderPath(const QString& path);
+
+  /**
+   * @brief Encodes a folder or label name for IMAP: the reverse of
+   *        DecodeFolderPath().
+   */
+  static QString EncodeFolderPath(const QString& name);
 
   /**
    * @brief Deletes everything MailSync keeps for an account: its database

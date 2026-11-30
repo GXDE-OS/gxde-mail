@@ -219,6 +219,24 @@ void SyncDaemon::Send(const QString& request_id, const QString& account_id,
   it->second->Send(request_id, message);
 }
 
+void SyncDaemon::QueueTask(const QString& request_id,
+                           const QString& account_id,
+                           const QString& task_json) {
+  const auto it = accounts_.find(account_id);
+  if (it == accounts_.end()) {
+    QTimer::singleShot(0, this, [this, request_id]() {
+      emit TaskFinished(request_id, false,
+                        tr("This account is not set up in GXDE Mail."));
+    });
+    return;
+  }
+  const QJsonObject task = QJsonDocument::fromJson(task_json.toUtf8()).object();
+  qInfo().noquote() << "Queueing" << request_id
+                    << task.value(QStringLiteral("__cls")).toString() << "for"
+                    << account_id;
+  it->second->QueueTask(request_id, task);
+}
+
 QVariantMap SyncDaemon::Errors() const {
   QVariantMap errors;
   for (const auto& [id, sync] : accounts_) {
@@ -380,6 +398,14 @@ void SyncDaemon::AddAccount(const models::AccountInfo& info) {
                                        : QStringLiteral("Could not send %1: %2")
                                              .arg(request_id, error));
             emit SendFinished(request_id, sent, error);
+            QTimer::singleShot(0, this, &SyncDaemon::QuitIfUnneeded);
+          });
+  connect(sync.get(), &AccountSync::taskFinished, this,
+          [this](const QString& request_id, bool done, const QString& error) {
+            if (!done) {
+              qInfo().noquote() << "Could not do" << request_id << error;
+            }
+            emit TaskFinished(request_id, done, error);
             QTimer::singleShot(0, this, &SyncDaemon::QuitIfUnneeded);
           });
   AccountSync* raw = sync.get();

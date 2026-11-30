@@ -43,6 +43,26 @@ Item {
     bodyView.loadHtml(mailController.bodyHtml, "about:blank")
   }
 
+  // Links in mail open outside, in the browser or the mail program.
+  function openLink(url) {
+    const scheme = url.substring(0, url.indexOf(":")).toLowerCase()
+    if (scheme === "http" || scheme === "https" || scheme === "mailto") {
+      Qt.openUrlExternally(url)
+      return true
+    }
+    return false
+  }
+
+  // Where the body's menu opens.  Wayland opens a menu at the bottom left of
+  // its parent, not at the place asked: the parent is this point, moved to
+  // the click.  So is it for WebEngine's own menu, which this one stands for.
+  Item {
+    id: menuAnchor
+
+    width: 1
+    height: 1
+  }
+
   Connections {
     target: mailController
 
@@ -180,14 +200,22 @@ Item {
         settings.autoLoadImages: true
 
         onNavigationRequested: function(request) {
-          const url = String(request.url)
-          const scheme = url.substring(0, url.indexOf(":")).toLowerCase()
-          if (scheme === "http" || scheme === "https" || scheme === "mailto") {
-            Qt.openUrlExternally(url)
+          if (pane.openLink(String(request.url))) {
             request.reject()
             return
           }
           request.accept()
+        }
+
+        onContextMenuRequested: function(request) {
+          request.accepted = true
+          bodyMenu.link = String(request.linkUrl)
+          bodyMenu.image = request.mediaType === ContextMenuRequest.MediaTypeImage
+          bodyMenu.selection = request.selectedText.length > 0
+          const point = bodyView.mapToItem(pane, request.position.x, request.position.y)
+          menuAnchor.x = point.x
+          menuAnchor.y = point.y
+          bodyMenu.popup(menuAnchor, 0, 0)
         }
 
         Component.onCompleted: pane.loadBody()
@@ -261,6 +289,52 @@ Item {
       text: qsTr("↑ ↓ to move between messages · Ctrl+F to search")
       font.pixelSize: 12
       color: MailStyle.tertiaryText
+    }
+  }
+
+  Menu {
+    id: bodyMenu
+
+    // What was clicked.
+    property string link
+    property bool image: false
+    property bool selection: false
+
+    MenuItem {
+      text: qsTr("Open Link")
+      visible: bodyMenu.link.length > 0
+      height: visible ? implicitHeight : 0
+      onTriggered: pane.openLink(bodyMenu.link)
+    }
+
+    MenuItem {
+      text: qsTr("Copy Link")
+      visible: bodyMenu.link.length > 0
+      height: visible ? implicitHeight : 0
+      onTriggered: bodyView.triggerWebAction(WebEngineView.CopyLinkToClipboard)
+    }
+
+    MenuItem {
+      text: qsTr("Copy Image")
+      visible: bodyMenu.image
+      height: visible ? implicitHeight : 0
+      onTriggered: bodyView.triggerWebAction(WebEngineView.CopyImageToClipboard)
+    }
+
+    MenuSeparator {
+      visible: bodyMenu.link.length > 0 || bodyMenu.image
+      height: visible ? implicitHeight : 0
+    }
+
+    MenuItem {
+      text: qsTr("Copy")
+      enabled: bodyMenu.selection
+      onTriggered: bodyView.triggerWebAction(WebEngineView.Copy)
+    }
+
+    MenuItem {
+      text: qsTr("Select All")
+      onTriggered: bodyView.triggerWebAction(WebEngineView.SelectAll)
     }
   }
 }

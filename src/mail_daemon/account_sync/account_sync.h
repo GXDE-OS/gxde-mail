@@ -73,7 +73,7 @@ class AccountSync : public QObject {
   // What keeps the account from syncing, said for the person; empty while it
   // syncs.
   QString error() const;
-  // Messages are being sent.
+  // Messages are being sent, or tasks wait for the server.
   bool sending() const;
 
   void Start();
@@ -85,6 +85,15 @@ class AccountSync : public QObject {
   void FetchBodies(const QStringList& ids);
   // Sends a message; sendFinished() tells how it went.
   void Send(const QString& request_id, const utils::MailsyncOutgoing& message);
+  /**
+   * @brief Queues a MailSync task on the account's folders, labels or
+   *        messages; taskFinished() tells how it went.
+   *
+   * @param task A ChangeLabelsTask, ChangeFolderTask, SyncbackCategoryTask or
+   *        DestroyCategoryTask, with its own fields; its ID, account and
+   *        status are added.
+   */
+  void QueueTask(const QString& request_id, QJsonObject task);
 
  signals:
   // The account's mail changed in its database.
@@ -92,6 +101,7 @@ class AccountSync : public QObject {
   void errorChanged();
   void messagesArrived(const QList<gxde::mail::daemon::NewMessage>& messages);
   void sendFinished(const QString& request_id, bool sent, const QString& error);
+  void taskFinished(const QString& request_id, bool done, const QString& error);
 
  private:
   enum class State { kStopped, kMigrating, kSyncing, kWaiting };
@@ -146,6 +156,9 @@ class AccountSync : public QObject {
   QList<QByteArray> queued_;
   // By task ID.
   QHash<QString, PendingSend> sends_;
+  // The request IDs of the queued tasks, by task ID.  MailSync keeps them
+  // over a restart, and finishes them after it.
+  QHash<QString, QString> tasks_;
   QTimer send_timer_;
   // The messages in the database, so that a message changing is not told of
   // as a new one.

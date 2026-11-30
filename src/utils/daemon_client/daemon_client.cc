@@ -49,6 +49,8 @@ DaemonClient::DaemonClient(QObject* parent) : QObject(parent) {
               SLOT(OnErrorsChanged()));
   bus.connect(service, path, interface, QStringLiteral("SendFinished"), this,
               SLOT(OnSendFinished(QString, bool, QString)));
+  bus.connect(service, path, interface, QStringLiteral("TaskFinished"), this,
+              SLOT(OnTaskFinished(QString, bool, QString)));
 
   watcher_.setConnection(bus);
   watcher_.addWatchedService(service);
@@ -105,6 +107,15 @@ void DaemonClient::Send(const QString& request_id, const QString& account_id,
   Call(call);
 }
 
+void DaemonClient::QueueTask(const QString& request_id,
+                             const QString& account_id,
+                             const QJsonObject& task) {
+  QDBusMessage call = NewCall(QStringLiteral("QueueTask"));
+  call << request_id << account_id
+       << QString::fromUtf8(QJsonDocument(task).toJson(QJsonDocument::Compact));
+  Call(call);
+}
+
 void DaemonClient::ReloadAccounts() {
   Call(NewCall(QStringLiteral("ReloadAccounts")));
 }
@@ -146,6 +157,11 @@ void DaemonClient::OnSendFinished(const QString& request_id, bool sent,
   emit sendFinished(request_id, sent, error);
 }
 
+void DaemonClient::OnTaskFinished(const QString& request_id, bool done,
+                                  const QString& error) {
+  emit taskFinished(request_id, done, error);
+}
+
 QDBusMessage DaemonClient::NewCall(const QString& method) {
   return QDBusMessage::createMethodCall(QString::fromLatin1(kDaemonService),
                                         QString::fromLatin1(kDaemonPath),
@@ -178,8 +194,14 @@ void DaemonClient::Dispatch(const QDBusMessage& call) {
 }
 
 void DaemonClient::FailCall(const QDBusMessage& call, const QString& error) {
-  if (call.member() == QStringLiteral("Send") && !call.arguments().isEmpty()) {
-    emit sendFinished(call.arguments().first().toString(), false, error);
+  if (call.arguments().isEmpty()) {
+    return;
+  }
+  const QString request_id = call.arguments().first().toString();
+  if (call.member() == QStringLiteral("Send")) {
+    emit sendFinished(request_id, false, error);
+  } else if (call.member() == QStringLiteral("QueueTask")) {
+    emit taskFinished(request_id, false, error);
   }
 }
 

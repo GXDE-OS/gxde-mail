@@ -23,6 +23,8 @@
 #include <QFuture>
 #include <QObject>
 #include <QPair>
+#include <QHash>
+#include <QJsonObject>
 #include <QSet>
 #include <QTimer>
 #include <QUrl>
@@ -50,6 +52,9 @@ class MailController : public QObject {
 
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
   Q_PROPERTY(QVariantList labels READ labels NOTIFY labelsChanged)
+  // The account has Gmail's labels, which a message may have several of;
+  // otherwise its folders, which a message is in one of.
+  Q_PROPERTY(bool usesLabels READ usesLabels NOTIFY labelsChanged)
   Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
   Q_PROPERTY(bool hasMoreMessages READ hasMoreMessages NOTIFY messagesChanged)
   Q_PROPERTY(int messageCount READ messageCount NOTIFY messagesChanged)
@@ -90,6 +95,7 @@ class MailController : public QObject {
 
   QVariantList accounts() const;
   QVariantList labels() const;
+  bool usesLabels() const;
   QVariantList messages() const;
   bool hasMoreMessages() const;
   int messageCount() const;
@@ -157,6 +163,34 @@ class MailController : public QObject {
    *        GXDE Mail was asked to open as the default mail program.
    */
   Q_INVOKABLE void compose(const QString& link);
+
+  /**
+   * @brief Creates a label, or a folder, on the server; a "/" in @p name
+   *        nests it.
+   * @return Why it cannot be, or empty when it is queued: changeFailed()
+   *         tells if the server refused it.
+   */
+  Q_INVOKABLE QString createFolder(const QString& name);
+  /**
+   * @brief Renames the label or folder at @p label_index (of labels) to the
+   *        full name @p name.  See createFolder().
+   */
+  Q_INVOKABLE QString renameFolder(int label_index, const QString& name);
+  /**
+   * @brief Deletes the label or folder at @p label_index from the server: a
+   *        folder with its messages and the folders in it; a label from the
+   *        messages, which stay.  See createFolder().
+   */
+  Q_INVOKABLE QString deleteFolder(int label_index);
+  /**
+   * @brief Puts the label at @p label_index on the message, or takes it off.
+   */
+  Q_INVOKABLE void setMessageLabel(const QString& message_id, int label_index,
+                                   bool on);
+  /**
+   * @brief Moves the message to the folder at @p label_index.
+   */
+  Q_INVOKABLE void moveMessage(const QString& message_id, int label_index);
 
   /**
    * @brief Appends the next page of messages for the current label.
@@ -257,6 +291,8 @@ class MailController : public QObject {
   void sendingChanged();
   // @p error is empty when the message was sent.
   void sendFinished(const QString& id, bool sent, const QString& error);
+  // A change to the labels, folders or messages failed on the server.
+  void changeFailed(const QString& title, const QString& error);
   // @p servers as accountSettings() has them, with hint ("none",
   // "appPassword" or "onlineAccounts") and known (false for a guess).
   void serversGuessed(const QString& email, const QVariantMap& servers);
@@ -339,6 +375,11 @@ class MailController : public QObject {
   QVariantMap AccountToVariant(const models::AccountInfo& info) const;
   QVariantMap LabelToVariant(const utils::MailsyncLabel& label) const;
   QVariantMap MessageToVariant(const utils::MailsyncMessage& message) const;
+  // The current account's label or folder at @p label_index; empty when
+  // there is none, or it is not one on the server (Unread).
+  QVariantMap ServerLabel(int label_index) const;
+  // Queues a MailSync task for the current account with the daemon.
+  QString QueueChange(const QJsonObject& task, const QString& failure);
 
   std::vector<AccountEntry> account_entries_;
   QVariantList accounts_;
@@ -366,6 +407,9 @@ class MailController : public QObject {
   std::shared_ptr<std::atomic_bool> body_cancel_;
   // The messages the daemon is sending, by ID.
   QSet<QString> sends_;
+  // What the changes queued with the daemon were, said for when they fail; by
+  // request ID.
+  QHash<QString, QString> changes_;
   utils::DaemonClient daemon_;
   // The daemon tells of changes account by account; one reload follows.
   QTimer reload_timer_;

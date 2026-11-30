@@ -32,8 +32,28 @@ import "MailUtils.js" as MailUtils
 Rectangle {
   id: pane
 
+  // Where a context menu opens.  Wayland opens a menu at the bottom left of
+  // its parent, not at the place asked, nor at the cursor: the parent is this
+  // point, moved to the click.
+  Item {
+    id: menuAnchor
+
+    width: 1
+    height: 1
+  }
+
+  // Opens menu at (x, y) in item.
+  function popupAt(menu, item, x, y) {
+    const point = item.mapToItem(pane, x, y)
+    menuAnchor.x = point.x
+    menuAnchor.y = point.y
+    menu.popup(menuAnchor, 0, 0)
+  }
+
   signal composeRequested()
   signal manageAccountsRequested()
+  // Creating, renaming or deleting a label or folder could not start.
+  signal changeFailed(string title, string error)
 
   readonly property var currentAccount: mailController.accountIndex >= 0
                                         ? mailController.accounts[mailController.accountIndex]
@@ -86,6 +106,26 @@ Rectangle {
 
   // The delegate of the checked folder; the highlight follows it.
   property Item checkedEntry: null
+
+  // Gmail has labels, the other servers folders.
+  function newTitle() {
+    return mailController.usesLabels ? qsTr("New Label") : qsTr("New Folder")
+  }
+
+  function createFolder() {
+    nameDialog.labelRow = -1
+    nameDialog.open()
+  }
+
+  function renameFolder(row) {
+    nameDialog.labelRow = row
+    nameDialog.open()
+  }
+
+  function deleteFolder(row) {
+    deleteDialog.labelRow = row
+    deleteDialog.open()
+  }
 
   function positionAtCurrent() {
     for (let i = 0; i < folders.length; ++i) {
@@ -204,13 +244,34 @@ Rectangle {
       onClicked: mailController.refresh()
     }
 
-    Label {
+    RowLayout {
+      Layout.fillWidth: true
       Layout.leftMargin: 14
-      Layout.topMargin: 22
-      Layout.bottomMargin: 8
-      text: qsTr("Folders")
-      font.pixelSize: 14
-      color: MailStyle.secondaryText
+      Layout.rightMargin: MailStyle.rowMargin + 2
+      Layout.topMargin: 22 - 4
+      Layout.bottomMargin: 8 - 4
+      spacing: 0
+
+      Label {
+        Layout.fillWidth: true
+        text: qsTr("Folders")
+        font.pixelSize: 14
+        color: MailStyle.secondaryText
+        horizontalAlignment: Text.AlignLeft
+      }
+
+      IconButton {
+        implicitWidth: 24
+        implicitHeight: 24
+        leftPadding: 4
+        rightPadding: 4
+        mailIcon: "add"
+        iconSize: 14
+        iconColor: MailStyle.secondaryText
+        visible: pane.currentAccount !== null
+        toolTip: pane.newTitle()
+        onClicked: pane.createFolder()
+      }
     }
 
     Item {
@@ -400,12 +461,49 @@ Rectangle {
               anchors.leftMargin: MailStyle.rowMargin
               anchors.rightMargin: MailStyle.rowMargin
               hoverEnabled: true
-              onClicked: mailController.labelIndex = entry.modelData.row
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              onClicked: mouse => {
+                if (mouse.button === Qt.RightButton) {
+                  folderMenu.labelRow = entry.modelData.row
+                  folderMenu.editable = !entry.modelData.system
+                                        && entry.label.source !== "unread"
+                  pane.popupAt(folderMenu, rowMouse, mouse.x, mouse.y)
+                } else {
+                  mailController.labelIndex = entry.modelData.row
+                }
+              }
             }
 
             ToolTip.visible: rowMouse.containsMouse && !entry.modelData.system
             ToolTip.delay: 800
             ToolTip.text: entry.label.name
+          }
+        }
+
+        // A folder's; those with a role are the server's own, and stay.
+        Menu {
+          id: folderMenu
+
+          property int labelRow: -1
+          property bool editable: false
+
+          MenuItem {
+            text: pane.newTitle() + "…"
+            onTriggered: pane.createFolder()
+          }
+
+          MenuSeparator { }
+
+          MenuItem {
+            text: qsTr("Rename…")
+            enabled: folderMenu.editable
+            onTriggered: pane.renameFolder(folderMenu.labelRow)
+          }
+
+          MenuItem {
+            text: qsTr("Delete…")
+            enabled: folderMenu.editable
+            onTriggered: pane.deleteFolder(folderMenu.labelRow)
           }
         }
 
@@ -553,6 +651,111 @@ Rectangle {
           onTriggered: pane.manageAccountsRequested()
         }
       }
+    }
+  }
+
+  // A new label or folder, or a new name for one.
+  Dialog {
+    id: nameDialog
+
+    // The label renamed; -1 for a new one.
+    property int labelRow: -1
+    readonly property var renamed: labelRow >= 0 && labelRow < mailController.labels.length
+                                   ? mailController.labels[labelRow] : null
+    readonly property string name: nameField.text.trim()
+    // Why the name cannot be: empty, or another's.
+    readonly property string problem: {
+      if (name.length === 0)
+        return " "
+      if (renamed && name === renamed.name)
+        return ""
+      for (const label of mailController.labels) {
+        if (label.name === name)
+          return qsTr("“%1” is there already.").arg(name)
+      }
+      return ""
+    }
+
+    width: 400
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    title: renamed ? qsTr("Rename “%1”").arg(pane.folderTitle(renamed)) : pane.newTitle()
+    standardButtons: Dialog.Cancel | Dialog.Ok
+    Component.onCompleted: {
+      standardButton(Dialog.Cancel).text = qsTr("Cancel")
+      standardButton(Dialog.Ok).enabled = Qt.binding(() => problem.length === 0)
+    }
+    onAboutToShow: {
+      standardButton(Dialog.Ok).text = renamed ? qsTr("Rename") : qsTr("Create")
+      nameField.text = renamed ? renamed.name : ""
+      nameField.selectAll()
+      nameField.forceActiveFocus()
+    }
+    onAccepted: {
+      const error = renamed ? mailController.renameFolder(labelRow, name)
+                            : mailController.createFolder(name)
+      if (error.length > 0)
+        pane.changeFailed(renamed ? qsTr("Could not rename “%1”").arg(renamed.name)
+                                  : qsTr("Could not create “%1”").arg(name), error)
+    }
+
+    contentItem: ColumnLayout {
+      spacing: 8
+
+      TextField {
+        id: nameField
+
+        Layout.fillWidth: true
+        selectByMouse: true
+        placeholderText: qsTr("Name")
+        onAccepted: {
+          if (nameDialog.problem.length === 0)
+            nameDialog.accept()
+        }
+      }
+
+      Label {
+        Layout.fillWidth: true
+        text: nameDialog.problem.trim().length > 0 ? nameDialog.problem
+            : qsTr("A “/” puts it inside another, as in “Work/Reports”.")
+        color: nameDialog.problem.trim().length > 0 ? MailStyle.danger : MailStyle.secondaryText
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignLeft
+      }
+    }
+  }
+
+  Dialog {
+    id: deleteDialog
+
+    property int labelRow: -1
+    readonly property var label: labelRow >= 0 && labelRow < mailController.labels.length
+                                 ? mailController.labels[labelRow] : null
+
+    width: 400
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    title: label ? qsTr("Delete “%1”?").arg(label.name) : ""
+    standardButtons: Dialog.Cancel | Dialog.Discard
+    Component.onCompleted: {
+      standardButton(Dialog.Cancel).text = qsTr("Cancel")
+      standardButton(Dialog.Discard).text = qsTr("Delete")
+    }
+    onDiscarded: {
+      close()
+      const error = mailController.deleteFolder(labelRow)
+      if (error.length > 0)
+        pane.changeFailed(qsTr("Could not delete “%1”").arg(label.name), error)
+    }
+
+    contentItem: Label {
+      // A Gmail label leaves the mail; a folder goes with it.
+      text: deleteDialog.label && deleteDialog.label.source === "label"
+            ? qsTr("The label is taken off its messages, which stay in All Mail.")
+            : qsTr("The messages in it, and the folders inside it, are deleted from the server too.  This can’t be undone.")
+      wrapMode: Text.Wrap
+      horizontalAlignment: Text.AlignLeft
     }
   }
 }

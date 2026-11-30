@@ -30,6 +30,13 @@ import "components"
 GXMainWindow {
   id: window
 
+  // A change to the labels, folders or messages failed.
+  function showChangeError(title, error) {
+    changeErrorDialog.title = title
+    changeErrorDialog.error = error
+    changeErrorDialog.open()
+  }
+
   // Brings the window back from the tray.
   function showWindow() {
     window.show()
@@ -215,6 +222,10 @@ GXMainWindow {
       if (sent)
         toast.show(qsTr("Message sent"))
     }
+
+    function onChangeFailed(title, error) {
+      window.showChangeError(title, error)
+    }
   }
 
   Component {
@@ -266,6 +277,7 @@ GXMainWindow {
 
       onComposeRequested: window.compose()
       onManageAccountsRequested: window.manageAccounts()
+      onChangeFailed: (title, error) => window.showChangeError(title, error)
 
       anchors.left: parent.left
       anchors.top: parent.top
@@ -332,6 +344,7 @@ GXMainWindow {
           SplitView.minimumWidth: 300
           SplitView.maximumWidth: 560
           folderTitle: window.currentFolderTitle()
+          labelTitle: label => folderPane.folderTitle(label)
           folderTotal: mailController.labelIndex >= 0
                        && mailController.labelIndex < mailController.labels.length
                        ? mailController.labels[mailController.labelIndex].count : count
@@ -445,6 +458,24 @@ GXMainWindow {
       id: toastTimer
 
       interval: 4000
+    }
+  }
+
+  Dialog {
+    id: changeErrorDialog
+
+    property string error
+
+    width: 400
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    standardButtons: Dialog.Ok
+    Component.onCompleted: standardButton(Dialog.Ok).text = qsTr("OK")
+
+    contentItem: Label {
+      text: changeErrorDialog.error
+      wrapMode: Text.Wrap
+      horizontalAlignment: Text.AlignLeft
     }
   }
 }

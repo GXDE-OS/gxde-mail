@@ -33,6 +33,8 @@ Item {
   id: pane
 
   property string folderTitle
+  // The name a label or folder is shown by.
+  property var labelTitle: label => label.name
   // Messages in the folder, loaded or not.
   property int folderTotal
   readonly property string filterText: searchField.text.trim().toLowerCase()
@@ -68,14 +70,22 @@ Item {
     return filterText.length === 0 || entry.haystack.indexOf(filterText) >= 0
   }
 
-  // Appends the entries the search lets through to messageModel.
+  // Appends the entries the search lets through to messageModel; without
+  // their lists, which a ListModel cannot hold.
   function show(entries) {
     const shown = []
     for (const entry of entries) {
       if (!matches(entry))
         continue
       modelIndexOfRow[entry.row] = messageModel.count + shown.length
-      shown.push(entry)
+      shown.push({
+        row: entry.row,
+        messageId: entry.messageId,
+        subject: entry.subject,
+        senderName: entry.senderName,
+        senderEmail: entry.senderEmail,
+        date: entry.date
+      })
     }
     if (shown.length > 0)
       messageModel.append(shown)
@@ -108,6 +118,8 @@ Item {
         senderName: address.name,
         senderEmail: address.email,
         date: message.date,
+        labels: message.labels,
+        folderIds: message.folderIds,
         haystack: (message.subject + "\n" + message.from).toLowerCase()
       }
       allRows.push(entry)
@@ -135,6 +147,69 @@ Item {
     if (list.count > 0 && mailController.hasMoreMessages
         && list.contentY + list.height > list.originY + list.contentHeight - 640)
       mailController.loadMoreMessages()
+  }
+
+  // The labels a message can have, Gmail's: the user's, Inbox and
+  // Important.  Each with the index the controller knows it by.
+  readonly property var labelChoices: {
+    const rank = role => role === "inbox" ? 0 : role === "important" ? 1 : 2
+    const choices = []
+    const labels = mailController.labels
+    for (let i = 0; i < labels.length; ++i) {
+      const label = labels[i]
+      if (label.source === "label" && (!label.role || rank(label.role) < 2))
+        choices.push({ row: i, label: label })
+    }
+    choices.sort((a, b) => rank(a.label.role) - rank(b.label.role)
+                           || a.label.name.localeCompare(b.label.name))
+    return choices
+  }
+
+  // The folders a message can be moved to, but the one shown.
+  readonly property var folderChoices: {
+    const choices = []
+    const labels = mailController.labels
+    for (let i = 0; i < labels.length; ++i) {
+      const label = labels[i]
+      if (label.source === "folder" && i !== mailController.labelIndex
+          && label.role !== "all" && label.role !== "drafts")
+        choices.push({ row: i, label: label })
+    }
+    choices.sort((a, b) => MailUtils.roleRank(a.label.role) - MailUtils.roleRank(b.label.role)
+                           || a.label.name.localeCompare(b.label.name))
+    return choices
+  }
+
+  // Where a context menu opens.  Wayland opens a menu at the bottom left of
+  // its parent, not at the place asked, nor at the cursor: the parent is this
+  // point, moved to the click.
+  Item {
+    id: menuAnchor
+
+    width: 1
+    height: 1
+  }
+
+  // Opens menu at (x, y) in item.
+  function popupAt(menu, item, x, y) {
+    const point = item.mapToItem(pane, x, y)
+    menuAnchor.x = point.x
+    menuAnchor.y = point.y
+    menu.popup(menuAnchor, 0, 0)
+  }
+
+  // At (x, y) in item: where the click was.
+  function openMessageMenu(row, item, x, y) {
+    // Again, so that the items are made anew, with the labels it has now.
+    messageMenu.message = null
+    messageMenu.message = allRows[row]
+    // Labels are Gmail's; the other servers have folders alone.
+    const labelsShown = messageMenu.menuAt(0) === labelsMenu
+    if (mailController.usesLabels && !labelsShown)
+      messageMenu.insertMenu(0, labelsMenu)
+    else if (!mailController.usesLabels && labelsShown)
+      messageMenu.takeMenu(0)
+    popupAt(messageMenu, item, x, y)
   }
 
   onFilterTextChanged: refilter()
@@ -407,9 +482,12 @@ Item {
             anchors.leftMargin: MailStyle.rowMargin
             anchors.rightMargin: MailStyle.rowMargin
             hoverEnabled: true
-            onClicked: {
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: mouse => {
               list.forceActiveFocus()
               mailController.messageIndex = card.row
+              if (mouse.button === Qt.RightButton)
+                pane.openMessageMenu(card.row, cardMouse, mouse.x, mouse.y)
             }
           }
         }
@@ -432,6 +510,59 @@ Item {
         id: scroller
 
         flickable: list
+      }
+
+      // In messageMenu, for Gmail accounts; see openMessageMenu().
+      Menu {
+        id: labelsMenu
+
+        title: qsTr("Labels")
+        enabled: pane.labelChoices.length > 0
+
+        Instantiator {
+          model: messageMenu.message ? pane.labelChoices : []
+          onObjectAdded: (index, object) => labelsMenu.insertItem(index, object)
+          onObjectRemoved: (index, object) => labelsMenu.removeItem(object)
+
+          MenuItem {
+            required property var modelData
+
+            text: pane.labelTitle(modelData.label)
+            checkable: true
+            checked: messageMenu.message !== null
+                     && messageMenu.message.labels.indexOf(modelData.label.key) >= 0
+            onTriggered: mailController.setMessageLabel(messageMenu.message.messageId,
+                                                        modelData.row, checked)
+          }
+        }
+      }
+
+      Menu {
+        id: messageMenu
+
+        // An entry of allRows.
+        property var message: null
+
+        Menu {
+          id: moveMenu
+
+          title: qsTr("Move To")
+          enabled: pane.folderChoices.length > 0
+
+          Instantiator {
+            model: messageMenu.message ? pane.folderChoices : []
+            onObjectAdded: (index, object) => moveMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => moveMenu.removeItem(object)
+
+            MenuItem {
+              required property var modelData
+
+              text: pane.labelTitle(modelData.label)
+              onTriggered: mailController.moveMessage(messageMenu.message.messageId,
+                                                      modelData.row)
+            }
+          }
+        }
       }
     }
   }

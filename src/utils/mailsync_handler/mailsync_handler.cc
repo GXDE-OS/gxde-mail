@@ -119,6 +119,10 @@ MailsyncMessage MessageFromJson(const QJsonObject& model) {
   const QJsonValue date = model.value(QStringLiteral("date"));
   message.date = date.isString() ? date.toString().toLongLong()
                                  : static_cast<qint64>(date.toDouble());
+  for (const QJsonValue& label : model.value(QStringLiteral("labels")).toArray()) {
+    message.labels.append(label.toString());
+  }
+  message.folder_ids = model.value(QStringLiteral("folders")).toObject().keys();
   return message;
 }
 
@@ -1224,6 +1228,36 @@ QString MailsyncHandler::DecodeFolderPath(const QString& path) {
       }
     }
     i = end + 1;
+  }
+  return result;
+}
+
+QString MailsyncHandler::EncodeFolderPath(const QString& name) {
+  QString result;
+  qsizetype i = 0;
+  while (i < name.size()) {
+    const char16_t c = name.at(i).unicode();
+    if (c == u'&') {
+      result.append(QStringLiteral("&-"));
+      ++i;
+    } else if (c >= 0x20 && c <= 0x7e) {
+      result.append(QChar(c));
+      ++i;
+    } else {
+      // A run of the others, as UTF-16 in base64 with "," for "/".
+      QByteArray utf16;
+      while (i < name.size() &&
+             (name.at(i).unicode() < 0x20 || name.at(i).unicode() > 0x7e)) {
+        const char16_t u = name.at(i).unicode();
+        utf16.append(static_cast<char>(u >> 8));
+        utf16.append(static_cast<char>(u & 0xff));
+        ++i;
+      }
+      QString base64 = QString::fromLatin1(
+          utf16.toBase64(QByteArray::OmitTrailingEquals));
+      base64.replace(u'/', u',');
+      result.append(u'&' + base64 + u'-');
+    }
   }
   return result;
 }

@@ -70,6 +70,12 @@ class SyncDaemon : public QObject, protected QDBusContext {
   // and attachments as a list of paths.  SendFinished tells how it went.
   Q_SCRIPTABLE void Send(const QString& request_id, const QString& account_id,
                          const QString& message_json);
+  // Changes the account's folders, labels or messages on the server:
+  // @p task_json is a MailSync task, see AccountSync::QueueTask().
+  // TaskFinished tells how it went.
+  Q_SCRIPTABLE void QueueTask(const QString& request_id,
+                              const QString& account_id,
+                              const QString& task_json);
   // What keeps each account from syncing, by account ID; accounts that sync
   // are left out.
   Q_SCRIPTABLE QVariantMap Errors() const;
@@ -78,6 +84,8 @@ class SyncDaemon : public QObject, protected QDBusContext {
   Q_SCRIPTABLE void MailChanged(const QString& account_id);
   Q_SCRIPTABLE void ErrorsChanged();
   Q_SCRIPTABLE void SendFinished(const QString& request_id, bool sent,
+                                 const QString& error);
+  Q_SCRIPTABLE void TaskFinished(const QString& request_id, bool done,
                                  const QString& error);
 
  private slots:

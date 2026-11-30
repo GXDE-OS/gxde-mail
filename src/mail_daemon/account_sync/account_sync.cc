@@ -23,6 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QProcessEnvironment>
+#include <QUuid>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 
@@ -86,7 +87,8 @@ const models::AccountInfo& AccountSync::account() const { return account_; }
 QString AccountSync::error() const { return error_; }
 
 bool AccountSync::sending() const {
-  return std::any_of(sends_.cbegin(), sends_.cend(),
+  return !tasks_.isEmpty() ||
+         std::any_of(sends_.cbegin(), sends_.cend(),
                      [](const PendingSend& send) { return !send.reported; });
 }
 
@@ -229,6 +231,39 @@ void AccountSync::Send(const QString& request_id,
   if (!error_.isEmpty()) {
     Wake();
   }
+}
+
+void AccountSync::QueueTask(const QString& request_id, QJsonObject task) {
+  const auto fail = [this, request_id](const QString& error) {
+    // After the caller is done with this call.
+    QTimer::singleShot(0, this, [this, request_id, error]() {
+      emit taskFinished(request_id, false, error);
+    });
+  };
+  static const QStringList kTasks{
+      QStringLiteral("ChangeLabelsTask"), QStringLiteral("ChangeFolderTask"),
+      QStringLiteral("SyncbackCategoryTask"),
+      QStringLiteral("DestroyCategoryTask")};
+  if (!kTasks.contains(task.value(QStringLiteral("__cls")).toString())) {
+    fail(tr("GXDE Mail does not know this change"));
+    return;
+  }
+  if (state_ == State::kStopped) {
+    fail(error_.isEmpty() ? tr("mailsync is not running") : error_);
+    return;
+  }
+
+  const QString task_id = QStringLiteral("gxde-task-") +
+                          QUuid::createUuid().toString(QUuid::Id128);
+  task.insert(QStringLiteral("id"), task_id);
+  task.insert(QStringLiteral("aid"), account_.id);
+  task.insert(QStringLiteral("status"), QStringLiteral("local"));
+  tasks_.insert(task_id, request_id);
+
+  QJsonObject packet;
+  packet.insert(QStringLiteral("type"), QStringLiteral("queue-task"));
+  packet.insert(QStringLiteral("task"), task);
+  Write(packet);
 }
 
 QProcess* AccountSync::NewProcess() {
@@ -415,13 +450,40 @@ void AccountSync::HandleTasks(const QJsonArray& models) {
   for (const QJsonValue& value : models) {
     const QJsonObject model = value.toObject();
     const QString task_id = model.value(QStringLiteral("id")).toString();
+    const QString status = model.value(QStringLiteral("status")).toString();
+    if (tasks_.contains(task_id)) {
+      if (status == QStringLiteral("complete") ||
+          status == QStringLiteral("cancelled")) {
+        const QString request_id = tasks_.take(task_id);
+        const QJsonObject task_error =
+            model.value(QStringLiteral("error")).toObject();
+        if (status == QStringLiteral("cancelled")) {
+          emit taskFinished(request_id, false, tr("the change was cancelled"));
+        } else if (task_error.isEmpty()) {
+          emit taskFinished(request_id, true, {});
+          // A folder or label made, renamed or deleted shows, or goes, once
+          // the folders are listed again.
+          const QString task_class = model.value(QStringLiteral("__cls")).toString();
+          if (task_class == QStringLiteral("SyncbackCategoryTask") ||
+              task_class == QStringLiteral("DestroyCategoryTask")) {
+            Wake();
+          }
+        } else {
+          emit taskFinished(
+              request_id, false,
+              utils::MailsyncHandler::DescribeTaskError(task_error));
+        }
+        // The folders and labels changed on the server too.
+        emit mailChanged();
+      }
+      continue;
+    }
     auto it = sends_.find(task_id);
     if (it == sends_.end()) {
       continue;
     }
     it->handed_over = it->handed_over ||
                       model.value(QStringLiteral("_performRemoteRan")).toBool();
-    const QString status = model.value(QStringLiteral("status")).toString();
     const bool called_off = model.value(QStringLiteral("should_cancel")).toBool();
     if (status == QStringLiteral("complete") ||
         status == QStringLiteral("cancelled")) {

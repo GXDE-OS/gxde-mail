@@ -55,6 +55,10 @@ class DaemonClient : public QObject {
   // sendFinished() tells how it went, also when the daemon cannot be reached.
   void Send(const QString& request_id, const QString& account_id,
             const QJsonObject& message);
+  // A MailSync task on the account's folders, labels or messages;
+  // taskFinished() tells how it went, also when the daemon cannot be reached.
+  void QueueTask(const QString& request_id, const QString& account_id,
+                 const QJsonObject& task);
   void ReloadAccounts();
   /**
    * @brief Has the daemon read the accounts again, and waits until it let go
@@ -73,6 +77,7 @@ class DaemonClient : public QObject {
   void mailChanged(const QString& account_id);
   void errorsChanged();
   void sendFinished(const QString& request_id, bool sent, const QString& error);
+  void taskFinished(const QString& request_id, bool done, const QString& error);
   // The daemon started, or started again: what it tells may differ.
   void connected();
 
@@ -81,13 +86,15 @@ class DaemonClient : public QObject {
   void OnErrorsChanged();
   void OnSendFinished(const QString& request_id, bool sent,
                       const QString& error);
+  void OnTaskFinished(const QString& request_id, bool done,
+                      const QString& error);
 
  private:
   static QDBusMessage NewCall(const QString& method);
   // Calls the daemon, starting it first when it does not run.
   void Call(const QDBusMessage& call);
   void Dispatch(const QDBusMessage& call);
-  // A Send call that could not be made fails.
+  // A Send or QueueTask call that could not be made fails.
   void FailCall(const QDBusMessage& call, const QString& error);
 
   QDBusServiceWatcher watcher_;

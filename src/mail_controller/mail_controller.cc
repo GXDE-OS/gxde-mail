@@ -42,6 +42,7 @@
 #include <QVariantMap>
 #include <QtConcurrent/QtConcurrent>
 
+#include <algorithm>
 #include <utility>
 #include <mutex>
 
@@ -134,6 +135,20 @@ MailController::MailController(QObject* parent) : QObject(parent) {
   connect(&daemon_, &utils::DaemonClient::mailChanged, this, reload_soon);
   connect(&daemon_, &utils::DaemonClient::errorsChanged, this, reload_soon);
   connect(&daemon_, &utils::DaemonClient::connected, this, reload_soon);
+  connect(&daemon_, &utils::DaemonClient::taskFinished, this,
+          [this](const QString& id, bool done, const QString& error) {
+            // Queued from another window, or before this one started.
+            const auto it = changes_.find(id);
+            if (it == changes_.end()) {
+              return;
+            }
+            const QString failure = *it;
+            changes_.erase(it);
+            if (!done) {
+              qWarning().noquote() << failure << error;
+              emit changeFailed(failure, error);
+            }
+          });
   connect(&daemon_, &utils::DaemonClient::sendFinished, this,
           &MailController::FinishSend);
 
@@ -546,13 +561,163 @@ QVariantMap MailController::LabelToVariant(
                 utils::MailsyncHandler::DecodeFolderPath(label.path));
   result.insert(QStringLiteral("role"), label.role);
   result.insert(QStringLiteral("count"), label.total_messages);
+  // "label", "folder", or "unread" for the messages not read yet.
+  result.insert(QStringLiteral("source"), label.source);
+  // As a message's labels name it; see utils::MailsyncMessage.
+  result.insert(QStringLiteral("key"),
+                label.role == QStringLiteral("inbox")       ? QStringLiteral("\\Inbox")
+                : label.role == QStringLiteral("important") ? QStringLiteral("\\Important")
+                                                            : label.path);
   return result;
+}
+
+QVariantMap MailController::ServerLabel(int label_index) const {
+  if (label_index < 0 || label_index >= labels_.size()) {
+    return {};
+  }
+  const QVariantMap label = labels_[label_index].toMap();
+  if (label.value(QStringLiteral("source")).toString() ==
+      QStringLiteral("unread")) {
+    return {};
+  }
+  return label;
+}
+
+bool MailController::usesLabels() const {
+  return std::any_of(labels_.cbegin(), labels_.cend(), [](const QVariant& label) {
+    return label.toMap().value(QStringLiteral("source")).toString() ==
+           QStringLiteral("label");
+  });
+}
+
+QString MailController::QueueChange(const QJsonObject& task,
+                                    const QString& failure) {
+  if (account_index_ < 0 ||
+      account_index_ >= static_cast<int>(account_entries_.size())) {
+    return tr("There is no account.");
+  }
+  const QString id = QUuid::createUuid().toString(QUuid::Id128);
+  changes_.insert(id, failure);
+  daemon_.QueueTask(id, account_entries_[account_index_].info.id, task);
+  return {};
+}
+
+QString MailController::createFolder(const QString& name) {
+  const QString trimmed = name.trimmed();
+  if (trimmed.isEmpty()) {
+    return tr("Enter a name.");
+  }
+  for (const QVariant& label : labels_) {
+    if (label.toMap().value(QStringLiteral("name")).toString() == trimmed) {
+      return tr("“%1” is there already.").arg(trimmed);
+    }
+  }
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("SyncbackCategoryTask"));
+  task.insert(QStringLiteral("path"),
+              utils::MailsyncHandler::EncodeFolderPath(trimmed));
+  return QueueChange(task, tr("Could not create “%1”").arg(trimmed));
+}
+
+QString MailController::renameFolder(int label_index, const QString& name) {
+  const QVariantMap label = ServerLabel(label_index);
+  if (label.isEmpty() || !label.value(QStringLiteral("role")).toString().isEmpty()) {
+    return tr("This one cannot be renamed.");
+  }
+  const QString old_name = label.value(QStringLiteral("name")).toString();
+  const QString trimmed = name.trimmed();
+  if (trimmed.isEmpty()) {
+    return tr("Enter a name.");
+  }
+  if (trimmed == old_name) {
+    return {};
+  }
+  for (const QVariant& other : labels_) {
+    if (other.toMap().value(QStringLiteral("name")).toString() == trimmed) {
+      return tr("“%1” is there already.").arg(trimmed);
+    }
+  }
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("SyncbackCategoryTask"));
+  task.insert(QStringLiteral("path"),
+              utils::MailsyncHandler::EncodeFolderPath(trimmed));
+  task.insert(QStringLiteral("existingPath"),
+              label.value(QStringLiteral("path")).toString());
+  return QueueChange(task, tr("Could not rename “%1”").arg(old_name));
+}
+
+QString MailController::deleteFolder(int label_index) {
+  const QVariantMap label = ServerLabel(label_index);
+  if (label.isEmpty() || !label.value(QStringLiteral("role")).toString().isEmpty()) {
+    return tr("This one cannot be deleted.");
+  }
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("DestroyCategoryTask"));
+  task.insert(QStringLiteral("path"), label.value(QStringLiteral("path")).toString());
+  return QueueChange(task, tr("Could not delete “%1”")
+                               .arg(label.value(QStringLiteral("name")).toString()));
+}
+
+namespace {
+
+// A label or folder as MailSync's tasks name it.
+QJsonObject TaskLabel(const QVariantMap& label) {
+  QJsonObject result;
+  result.insert(QStringLiteral("id"), label.value(QStringLiteral("id")).toString());
+  result.insert(QStringLiteral("path"), label.value(QStringLiteral("path")).toString());
+  result.insert(QStringLiteral("role"), label.value(QStringLiteral("role")).toString());
+  return result;
+}
+
+}  // namespace
+
+void MailController::setMessageLabel(const QString& message_id, int label_index,
+                                     bool on) {
+  const QVariantMap label = ServerLabel(label_index);
+  if (label.isEmpty() || message_id.isEmpty()) {
+    return;
+  }
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("ChangeLabelsTask"));
+  task.insert(QStringLiteral("messageIds"), QJsonArray{message_id});
+  task.insert(QStringLiteral("labelsToAdd"),
+              on ? QJsonArray{TaskLabel(label)} : QJsonArray());
+  task.insert(QStringLiteral("labelsToRemove"),
+              on ? QJsonArray() : QJsonArray{TaskLabel(label)});
+  const QString error = QueueChange(task, tr("Could not change the labels"));
+  if (!error.isEmpty()) {
+    emit changeFailed(tr("Could not change the labels"), error);
+  }
+}
+
+void MailController::moveMessage(const QString& message_id, int label_index) {
+  const QVariantMap folder = ServerLabel(label_index);
+  if (folder.isEmpty() || message_id.isEmpty()) {
+    return;
+  }
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("ChangeFolderTask"));
+  task.insert(QStringLiteral("messageIds"), QJsonArray{message_id});
+  task.insert(QStringLiteral("folder"), TaskLabel(folder));
+  // Out of the folder shown, rather than out of every one it is in.
+  const QVariantMap current = ServerLabel(label_index_);
+  if (current.value(QStringLiteral("source")).toString() ==
+      QStringLiteral("folder")) {
+    task.insert(QStringLiteral("sourceFolderIds"),
+                QJsonArray{current.value(QStringLiteral("id")).toString()});
+  }
+  const QString error = QueueChange(task, tr("Could not move the message"));
+  if (!error.isEmpty()) {
+    emit changeFailed(tr("Could not move the message"), error);
+  }
 }
 
 QVariantMap MailController::MessageToVariant(
     const utils::MailsyncMessage& message) const {
   QVariantMap result;
   result.insert(QStringLiteral("id"), message.id);
+  result.insert(QStringLiteral("labels"), message.labels);
+  result.insert(QStringLiteral("folderIds"), message.folder_ids);
   result.insert(QStringLiteral("from"), message.from);
   result.insert(QStringLiteral("subject"), message.subject);
   result.insert(QStringLiteral("date"), message.date);
