@@ -16,8 +16,8 @@
 # GXTK7, the QML style of GXDE Mail (QtQuick.Controls.Gxde).
 #
 # GXDE Mail uses the GXTK7 of the system. Where the system has none, e.g. on
-# Deepin, GXTK7 is downloaded and built at a fixed commit, with gxde-bernese
-# when the system lacks that too, and installed for GXDE Mail alone in
+# Deepin, the latest GXTK7 is downloaded and built, with gxde-bernese when the
+# system lacks that too, and installed for GXDE Mail alone in
 # <libdir>/gxde-mail/qml, which the window imports from first.
 #
 #   GXDE_MAIL_GXTK  AUTO (the default) uses the system's GXTK7 when it has one
@@ -32,12 +32,12 @@ set_property(CACHE GXDE_MAIL_GXTK PROPERTY STRINGS AUTO SYSTEM FETCH)
 
 set(GXDE_MAIL_GXTK_GIT "https://github.com/GXDE-OS/GXTK7.git" CACHE STRING
   "GXTK7 repository, used when it is built")
-set(GXDE_MAIL_GXTK_COMMIT "9efddb1c1d8c7559917ed2ef5d76672efeeb457f"
-  CACHE STRING "GXTK7 commit built (0.1.4-2)")
+set(GXDE_MAIL_GXTK_TAG "main" CACHE STRING
+  "GXTK7 branch, tag or commit built")
 set(GXDE_MAIL_BERNESE_GIT "https://github.com/GXDE-OS/gxde-bernese.git"
   CACHE STRING "gxde-bernese repository, used when it is built")
-set(GXDE_MAIL_BERNESE_COMMIT "cf9d4f151bf79b1d6fb4df791f46e3ab66aafe80"
-  CACHE STRING "gxde-bernese commit built (0.1.1)")
+set(GXDE_MAIL_BERNESE_TAG "main" CACHE STRING
+  "gxde-bernese branch, tag or commit built")
 
 set(_gxtk_system_qmldir
   "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}/QtQuick/Controls/Gxde/qmldir")
@@ -89,7 +89,7 @@ else()
   set(GXDE_MAIL_BERNESE_BUNDLED ON)
   ExternalProject_Add(gxde_mail_bernese
     GIT_REPOSITORY "${GXDE_MAIL_BERNESE_GIT}"
-    GIT_TAG "${GXDE_MAIL_BERNESE_COMMIT}"
+    GIT_TAG "${GXDE_MAIL_BERNESE_TAG}"
     GIT_SHALLOW OFF
     UPDATE_DISCONNECTED ON
     PREFIX "${CMAKE_BINARY_DIR}/gxtk-build/bernese"
@@ -100,7 +100,7 @@ endif()
 
 ExternalProject_Add(gxde_mail_gxtk_build
   GIT_REPOSITORY "${GXDE_MAIL_GXTK_GIT}"
-  GIT_TAG "${GXDE_MAIL_GXTK_COMMIT}"
+  GIT_TAG "${GXDE_MAIL_GXTK_TAG}"
   GIT_SHALLOW OFF
   UPDATE_DISCONNECTED ON
   PREFIX "${CMAKE_BINARY_DIR}/gxtk-build/gxtk7"

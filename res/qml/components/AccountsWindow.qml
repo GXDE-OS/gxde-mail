@@ -65,7 +65,8 @@ GXMainWindow {
   quitActionVisible: false
   backgroundActionVisible: false
 
-  titlebar.iconName: "internet-mail"
+  titlebar.iconName: themeMailIcon
+  titlebar.iconSource: themeMailIcon ? "" : "qrc:/icons/app/icon.svg"
   titlebar.barHeight: MailStyle.titleBarHeight
   titlebar.backgroundTransparent: true
   titlebar.menuVisible: false

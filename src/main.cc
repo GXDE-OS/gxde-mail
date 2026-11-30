@@ -33,6 +33,7 @@
 #include "src/translation_loader/translation_loader.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 #include "src/utils/mail_icon_provider/mail_icon_provider.h"
+#include "src/utils/quit_watcher/quit_watcher.h"
 
 namespace {
 
@@ -40,19 +41,29 @@ namespace {
 // theme's mail icon stands in for it.
 constexpr int kSmallestOwnIcon = 48;
 
+// The theme's mail icon, for where the icon of GXDE Mail is drawn small; empty
+// when the theme has none, as Deepin's, and the icon of GXDE Mail is drawn.
+QString ThemeMailIcon() {
+  for (const QString& name :
+       {QStringLiteral("internet-mail"), QStringLiteral("mail-client")}) {
+    if (QIcon::hasThemeIcon(name)) {
+      return name;
+    }
+  }
+  return {};
+}
+
 // The window icon: the theme's mail icon in a title bar or a task bar, the
 // icon of GXDE Mail where it is drawn large.
-QIcon WindowIcon() {
+QIcon WindowIcon(const QString& theme_mail_icon) {
   // The installed one, which a theme may replace; the built-in one when GXDE
   // Mail runs uninstalled.
   const QIcon own = QIcon::fromTheme(
       QStringLiteral("gxde-mail"), QIcon(QStringLiteral(":/icons/app/icon.svg")));
-  const QIcon small =
-      QIcon::fromTheme(QStringLiteral("internet-mail"),
-                       QIcon::fromTheme(QStringLiteral("mail-client")));
-  if (small.isNull()) {
+  if (theme_mail_icon.isEmpty()) {
     return own;
   }
+  const QIcon small = QIcon::fromTheme(theme_mail_icon);
   QIcon icon;
   for (const int size : {16, 22, 24, 32}) {
     icon.addPixmap(small.pixmap(QSize(size, size), 1.0));
@@ -89,7 +100,8 @@ int main(int argc, char* argv[]) {
   // ~/.local/share/gxde_mail MailSync cache.
   QGuiApplication::setApplicationDisplayName(
       QCoreApplication::translate("main", "GXDE Mail"));
-  QGuiApplication::setWindowIcon(WindowIcon());
+  const QString theme_mail_icon = ThemeMailIcon();
+  QGuiApplication::setWindowIcon(WindowIcon(theme_mail_icon));
 
   QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
@@ -101,6 +113,7 @@ int main(int argc, char* argv[]) {
 
   gxde::mail::controllers::MailController controller;
   gxde::mail::controllers::SignatureManager signatures;
+  gxde::mail::utils::QuitWatcher quit_watcher;
 
   QQmlApplicationEngine engine;
 #ifdef GXDE_MAIL_QML_DIR
@@ -114,6 +127,10 @@ int main(int argc, char* argv[]) {
                                            &controller);
   engine.rootContext()->setContextProperty(QStringLiteral("signatureManager"),
                                            &signatures);
+  engine.rootContext()->setContextProperty(QStringLiteral("quitWatcher"),
+                                           &quit_watcher);
+  engine.rootContext()->setContextProperty(QStringLiteral("themeMailIcon"),
+                                           theme_mail_icon);
   engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
   qInfo() << "QML root objects:" << engine.rootObjects().size();
   if (engine.rootObjects().isEmpty()) {

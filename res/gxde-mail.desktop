@@ -20,6 +20,8 @@ Comment[zh_CN]=基于 GNOME 在线账户和 Mailspring Sync 的 GXDE 邮件客�
 Comment[zh_HK]=基於 GNOME 網上帳戶及 Mailspring Sync 的 GXDE 郵件客戶端。
 Exec=gxde_mail
 Icon=gxde-mail
+# The X11 window class, by which docks match the window to this file.
+StartupWMClass=gxde_mail
 Terminal=false
 Categories=Network;Email;
 Keywords=Mail;E-mail;Email;Inbox;

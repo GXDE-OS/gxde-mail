@@ -30,10 +30,6 @@ import "components"
 GXMainWindow {
   id: window
 
-  // Set while the tray's Quit item ends the application, so that the close
-  // that follows is not turned into hiding the window.
-  property bool quitting: false
-
   // Brings the window back from the tray.
   function showWindow() {
     window.show()
@@ -102,7 +98,9 @@ GXMainWindow {
   // the tray instead of quitting.  Without a tray there would be no way back,
   // so closing quits as it did before.
   onClosing: close => {
-    if (window.quitting)
+    // Quitting closes the window too: from the title bar menu, the tray or
+    // the session ending.
+    if (quitWatcher.quitting)
       return
     if (!tray.available) {
       Qt.quit()
@@ -112,8 +110,10 @@ GXMainWindow {
     window.hide()
   }
 
-  // Too small for the icon of GXDE Mail to read: the theme's mail icon.
-  titlebar.iconName: "internet-mail"
+  // Too small for the icon of GXDE Mail to read: the theme's mail icon, where
+  // the theme has one.
+  titlebar.iconName: themeMailIcon
+  titlebar.iconSource: themeMailIcon ? "" : "qrc:/icons/app/icon.svg"
   titlebar.barHeight: MailStyle.titleBarHeight
   titlebar.backgroundTransparent: true
   titlebar.menu: Menu {
@@ -183,17 +183,6 @@ GXMainWindow {
         checkable: true
         checked: GxdeTheme.followSystem
         onTriggered: GxdeTheme.followSystem = true
-      }
-    }
-
-    MenuSeparator { }
-
-    // Closing the window keeps it in the tray; this is how the menu quits.
-    MenuItem {
-      text: qsTr("Quit")
-      onTriggered: {
-        window.quitting = true
-        Qt.quit()
       }
     }
   }
@@ -357,7 +346,8 @@ GXMainWindow {
     id: tray
 
     visible: true
-    icon.name: "internet-mail"
+    icon.name: themeMailIcon
+    icon.source: themeMailIcon ? "" : "qrc:/icons/app/icon.svg"
     tooltip: qsTr("GXDE Mail")
 
     menu: Platform.Menu {
@@ -385,10 +375,7 @@ GXMainWindow {
 
       Platform.MenuItem {
         text: qsTr("Quit")
-        onTriggered: {
-          window.quitting = true
-          Qt.quit()
-        }
+        onTriggered: Qt.quit()
       }
     }
 
