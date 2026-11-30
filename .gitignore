@@ -57,3 +57,19 @@ compile_commands.json
 
 # Jetbrains CLion
 cmake-build-debug/*
+# The rules above are for GXDE Mail's own build. The vendored libraries keep
+# their own .gitignore files, and the rules above would drop some of their
+# sources: libetpan's Makefile.am and the build-* scripts of libetpan and
+# MailCore.
+!lib/**/Makefile.am
+!lib/**/*build-*
+
+# Debian packaging
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+debian/*.debhelper.log
+debian/gxde-mail/
+debian/mailsync-build/
+obj-*/

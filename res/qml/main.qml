@@ -23,11 +23,32 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Gxde
+import Qt.labs.platform as Platform
 
 import "components"
 
 GXMainWindow {
   id: window
+
+  // Set while the tray's Quit item ends the application, so that the close
+  // that follows is not turned into hiding the window.
+  property bool quitting: false
+
+  // Brings the window back from the tray.
+  function showWindow() {
+    window.show()
+    window.raise()
+    window.requestActivate()
+  }
+
+  // A click on the tray icon hides the window when it is up, and shows it
+  // when it is in the tray.
+  function toggleWindow() {
+    if (window.visible && window.visibility !== Window.Minimized)
+      window.hide()
+    else
+      showWindow()
+  }
 
   // Opens a window for a new message.
   function compose() {
@@ -76,6 +97,20 @@ GXMainWindow {
   visible: true
   title: qsTr("GXDE Mail")
   windowColor: MailStyle.chrome
+
+  // The tray icon keeps the application alive: closing the window puts it in
+  // the tray instead of quitting.  Without a tray there would be no way back,
+  // so closing quits as it did before.
+  onClosing: close => {
+    if (window.quitting)
+      return
+    if (!tray.available) {
+      Qt.quit()
+      return
+    }
+    close.accepted = false
+    window.hide()
+  }
 
   titlebar.iconName: "internet-mail"
   titlebar.barHeight: MailStyle.titleBarHeight
@@ -149,6 +184,17 @@ GXMainWindow {
         onTriggered: GxdeTheme.followSystem = true
       }
     }
+
+    MenuSeparator { }
+
+    // Closing the window keeps it in the tray; this is how the menu quits.
+    MenuItem {
+      text: qsTr("Quit")
+      onTriggered: {
+        window.quitting = true
+        Qt.quit()
+      }
+    }
   }
 
   aboutDialog.productIconName: "internet-mail"
@@ -166,9 +212,7 @@ GXMainWindow {
 
     // A notification of new mail was clicked.
     function onActivateRequested() {
-      window.show()
-      window.raise()
-      window.requestActivate()
+      window.showWindow()
     }
 
     function onSendFinished(id, sent, error) {
@@ -302,6 +346,54 @@ GXMainWindow {
           SplitView.minimumWidth: 360
         }
       }
+    }
+  }
+
+  // The tray icon keeps GXDE Mail running with the window closed, and brings
+  // the window back from there.
+  Platform.SystemTrayIcon {
+    id: tray
+
+    visible: true
+    icon.name: "internet-mail"
+    tooltip: qsTr("GXDE Mail")
+
+    menu: Platform.Menu {
+      Platform.MenuItem {
+        text: qsTr("Open GXDE Mail")
+        onTriggered: window.showWindow()
+      }
+
+      Platform.MenuItem {
+        text: qsTr("Sync Now")
+        enabled: !mailController.busy
+        onTriggered: mailController.refresh()
+      }
+
+      Platform.MenuSeparator { }
+
+      Platform.MenuItem {
+        text: qsTr("Receive Mail in the Background")
+        checkable: true
+        checked: mailController.backgroundSync
+        onTriggered: mailController.backgroundSync = checked
+      }
+
+      Platform.MenuSeparator { }
+
+      Platform.MenuItem {
+        text: qsTr("Quit")
+        onTriggered: {
+          window.quitting = true
+          Qt.quit()
+        }
+      }
+    }
+
+    onActivated: reason => {
+      if (reason === Platform.SystemTrayIcon.Trigger
+          || reason === Platform.SystemTrayIcon.DoubleClick)
+        window.toggleWindow()
     }
   }
 

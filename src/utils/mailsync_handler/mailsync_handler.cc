@@ -1197,6 +1197,10 @@ QString MailsyncHandler::FindMailsyncBinary() {
   if (!from_env.isEmpty()) {
     candidates.append(from_env);
   }
+#ifdef GXDE_MAIL_MAILSYNC_DIR
+  // Where GXDE Mail installs it.
+  candidates.append(QStringLiteral(GXDE_MAIL_MAILSYNC_DIR "/mailsync"));
+#endif
 
   const QString from_path =
       QStandardPaths::findExecutable(QStringLiteral("mailsync"));

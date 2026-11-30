@@ -41,6 +41,9 @@ int main(int argc, char* argv[]) {
   // icon.  Before the application exists, so that Qt registers it with the
   // XDG portal before anything else talks to the portal.
   QGuiApplication::setDesktopFileName(QStringLiteral("gxde-mail"));
+  // Closing the mail window leaves it in the system tray, where it keeps
+  // running; the tray's Quit item ends the application.
+  QGuiApplication::setQuitOnLastWindowClosed(false);
   QGuiApplication app(argc, argv);
 
   // Before anything asks for a translation, including the QML.

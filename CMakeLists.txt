@@ -15,7 +15,7 @@
 # -----------------------------------------------------------------------------
 # Main CMake configuration for GXDE Mail.
 
-cmake_minimum_required(VERSION 4.3)
+cmake_minimum_required(VERSION 3.25)
 project(gxde_mail)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -92,6 +92,13 @@ add_library(gxde_mail_core STATIC
   src/utils/signature_store/signature_store.h
 )
 target_include_directories(gxde_mail_core PUBLIC ${PROJECT_SOURCE_DIR})
+# Where an installed MailSync is looked for (see GXDE_MAIL_MAILSYNC below). A
+# release build of MailSync exits at once unless its path holds "mailspring"
+# (main.cpp), hence the directory name.
+include(GNUInstallDirs)
+set(GXDE_MAIL_MAILSYNC_DIR ${CMAKE_INSTALL_LIBEXECDIR}/gxde-mail/mailspring_sync)
+target_compile_definitions(gxde_mail_core PRIVATE
+  GXDE_MAIL_MAILSYNC_DIR="${CMAKE_INSTALL_PREFIX}/${GXDE_MAIL_MAILSYNC_DIR}")
 target_link_libraries(gxde_mail_core
   PUBLIC
     Qt::Core
@@ -163,7 +170,6 @@ target_link_libraries(gxde_mail_daemon
   absl::log_initialize
 )
 
-include(GNUInstallDirs)
 install(TARGETS gxde_mail gxde_mail_daemon
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES res/gxde-mail.desktop
@@ -182,3 +188,14 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.gxde.Mail.Daemon.service
 set(GXDE_MAIL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/gxde-mail)
 install(FILES COPYING NOTICES DESTINATION ${GXDE_MAIL_DOCDIR})
 install(DIRECTORY LICENSES DESTINATION ${GXDE_MAIL_DOCDIR})
+
+# A MailSync built apart (debian/make-mailsync, or lib/README.md): installed
+# with the time zone files it reads from beside it.
+set(GXDE_MAIL_MAILSYNC "" CACHE FILEPATH "MailSync program to install")
+if(GXDE_MAIL_MAILSYNC)
+  install(PROGRAMS "${GXDE_MAIL_MAILSYNC}" DESTINATION ${GXDE_MAIL_MAILSYNC_DIR}
+    RENAME mailsync)
+  install(DIRECTORY lib/mailspring_sync/Vendor/icu-tzdata/
+    DESTINATION ${GXDE_MAIL_MAILSYNC_DIR}/icu-tzdata
+    FILES_MATCHING PATTERN "*.res")
+endif()
