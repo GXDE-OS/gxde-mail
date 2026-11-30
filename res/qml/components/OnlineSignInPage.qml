@@ -71,12 +71,22 @@ Item {
     onClicked: page.choose(kindName)
 
     background: Rectangle {
+      id: choiceBackground
+
       radius: 8
       color: choice.current ? MailStyle.selected
            : choice.hovered && choice.enabled ? MailStyle.hover
            : MailStyle.field
-      border.width: choice.current ? 1 : 0
-      border.color: MailStyle.accent
+      border.width: 1
+      border.color: choice.current ? MailStyle.accent : color
+
+      Behavior on color {
+        ColorAnimation { duration: 150 }
+      }
+
+      Behavior on border.color {
+        ColorAnimation { duration: 180 }
+      }
     }
 
     contentItem: RowLayout {
@@ -104,6 +114,10 @@ Item {
           color: choice.current ? MailStyle.accent : MailStyle.text
           elide: Text.ElideRight
           horizontalAlignment: Text.AlignLeft
+
+          Behavior on color {
+            ColorAnimation { duration: 180 }
+          }
         }
 
         Label {
@@ -193,7 +207,19 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 8
             visible: page.kind === "outlookWork"
+            onVisibleChanged: if (visible) workFieldsIn.restart()
             columns: 2
+
+            NumberAnimation on opacity {
+              id: workFieldsIn
+
+              running: false
+              from: 0
+              to: 1
+              duration: 180
+              easing.type: Easing.OutQuad
+            }
+
             columnSpacing: 16
             rowSpacing: 10
 

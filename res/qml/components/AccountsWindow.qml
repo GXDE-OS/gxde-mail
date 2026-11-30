@@ -44,6 +44,21 @@ GXMainWindow {
     return null
   }
 
+  readonly property int selectedIndex: {
+    if (adding || signingIn)
+      return -1
+    const accounts = mailController.accounts
+    for (let i = 0; i < accounts.length; ++i) {
+      if (accounts[i].id === selectedId)
+        return i
+    }
+    return -1
+  }
+
+  readonly property string pageKey: signingIn ? "+online" : adding ? "+imap" : selectedId
+
+  onPageKeyChanged: pageIn.restart()
+
   function select(id) {
     adding = false
     signingIn = false
@@ -145,15 +160,32 @@ GXMainWindow {
     Layout.preferredHeight: MailStyle.rowHeight + 6
     hoverEnabled: true
 
-    background: Rectangle {
+    background: Item {
       anchors.fill: parent
       anchors.leftMargin: MailStyle.rowMargin
       anchors.rightMargin: MailStyle.rowMargin
-      radius: MailStyle.rowRadius
-      color: sideButton.current ? MailStyle.selected
-           : sideButton.pressed ? MailStyle.buttonPress
-           : sideButton.hovered ? MailStyle.hover
-           : "transparent"
+
+      Rectangle {
+        anchors.fill: parent
+        radius: MailStyle.rowRadius
+        color: sideButton.pressed ? MailStyle.buttonPress : MailStyle.hover
+        opacity: sideButton.hovered && !sideButton.current ? 1 : 0
+
+        Behavior on opacity {
+          NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+        }
+      }
+
+      Rectangle {
+        anchors.fill: parent
+        radius: MailStyle.rowRadius
+        color: MailStyle.selected
+        opacity: sideButton.current ? 1 : 0
+
+        Behavior on opacity {
+          NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
+        }
+      }
     }
 
     contentItem: Item {
@@ -178,6 +210,10 @@ GXMainWindow {
         color: sideButton.current ? MailStyle.accent : MailStyle.text
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignLeft
+
+        Behavior on color {
+          ColorAnimation { duration: 180 }
+        }
       }
     }
   }
@@ -216,6 +252,41 @@ GXMainWindow {
             model: mailController.accounts
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
+            currentIndex: accountsWindow.selectedIndex
+            highlightFollowsCurrentItem: false
+
+            highlight: Item {
+              id: accountHighlight
+
+              readonly property Item target: ListView.view ? ListView.view.currentItem : null
+
+              width: ListView.view ? ListView.view.width : 0
+              height: 54
+              opacity: target !== null ? 1 : 0
+
+              Binding on y {
+                when: accountHighlight.target !== null
+                value: accountHighlight.target ? accountHighlight.target.y : 0
+                restoreMode: Binding.RestoreNone
+              }
+
+              Behavior on y {
+                enabled: accountHighlight.opacity > 0.05
+                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+              }
+
+              Behavior on opacity {
+                NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
+              }
+
+              Rectangle {
+                anchors.fill: parent
+                anchors.leftMargin: MailStyle.rowMargin
+                anchors.rightMargin: MailStyle.rowMargin
+                radius: MailStyle.rowRadius
+                color: MailStyle.selected
+              }
+            }
 
             delegate: T.AbstractButton {
               id: accountRow
@@ -236,9 +307,12 @@ GXMainWindow {
                 anchors.leftMargin: MailStyle.rowMargin
                 anchors.rightMargin: MailStyle.rowMargin
                 radius: MailStyle.rowRadius
-                color: accountRow.current ? MailStyle.selected
-                     : accountRow.hovered ? MailStyle.hover
-                     : "transparent"
+                color: MailStyle.hover
+                opacity: accountRow.hovered && !accountRow.current ? 1 : 0
+
+                Behavior on opacity {
+                  NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                }
               }
 
               contentItem: Item {
@@ -271,6 +345,10 @@ GXMainWindow {
                     color: accountRow.current ? MailStyle.accent : MailStyle.text
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignLeft
+
+                    Behavior on color {
+                      ColorAnimation { duration: 180 }
+                    }
                   }
 
                   Label {
@@ -341,82 +419,112 @@ GXMainWindow {
       border.width: 1
       border.color: MailStyle.border
 
-      // A GNOME Online Accounts account: shown, and how GXDE Mail shows it.
-      ColumnLayout {
-        x: 32
-        y: 24
-        width: Math.min(parent.width - 64, 600)
-        visible: !accountsWindow.adding && !accountsWindow.signingIn
-                 && accountsWindow.selected !== null && !accountsWindow.selected.local
-        spacing: 10
+      ParallelAnimation {
+        id: pageIn
 
-        Label {
-          Layout.fillWidth: true
-          text: accountsWindow.selected ? accountsWindow.selected.email : ""
-          font.pixelSize: 20
-          font.weight: Font.DemiBold
-          color: MailStyle.text
-          horizontalAlignment: Text.AlignLeft
-          elide: Text.ElideMiddle
+        NumberAnimation {
+          target: pages
+          property: "opacity"
+          from: 0
+          to: 1
+          duration: 200
+          easing.type: Easing.OutQuad
         }
 
-        Label {
-          Layout.fillWidth: true
-          text: qsTr("This account comes from GNOME Online Accounts; change or remove it in the Online Accounts settings.")
-          font.pixelSize: 13
-          color: MailStyle.secondaryText
-          wrapMode: Text.Wrap
-          horizontalAlignment: Text.AlignLeft
-        }
-
-        Button {
-          Layout.topMargin: 4
-          visible: mailController.onlineAccountsAvailable
-          text: qsTr("Open Online Accounts")
-          onClicked: mailController.openOnlineAccounts()
-        }
-
-        Label {
-          Layout.fillWidth: true
-          Layout.topMargin: 18
-          text: qsTr("In GXDE Mail")
-          font.pixelSize: 14
-          font.weight: Font.DemiBold
-          color: MailStyle.text
-          horizontalAlignment: Text.AlignLeft
-        }
-
-        AccountProfile {
-          Layout.fillWidth: true
-          account: accountsWindow.selected && !accountsWindow.selected.local
-                   ? accountsWindow.selected : null
+        NumberAnimation {
+          target: pageShift
+          property: "y"
+          from: 12
+          to: 0
+          duration: 260
+          easing.type: Easing.OutCubic
         }
       }
 
-      OnlineSignInPage {
-        id: signInPage
+      Item {
+        id: pages
 
         anchors.fill: parent
         anchors.margins: 1
-        visible: accountsWindow.signingIn
-      }
+        clip: true
+        transform: Translate { id: pageShift }
 
-      AccountEditor {
-        id: editor
+        // A GNOME Online Accounts account: shown, and how GXDE Mail shows it.
+        // 32 and 24 from the card, whose border is outside the pages.
+        ColumnLayout {
+          x: 31
+          y: 23
+          width: Math.min(parent.width - 62, 600)
+          visible: !accountsWindow.adding && !accountsWindow.signingIn
+                   && accountsWindow.selected !== null && !accountsWindow.selected.local
+          spacing: 10
 
-        anchors.fill: parent
-        anchors.margins: 1
-        visible: accountsWindow.adding
-                 || (accountsWindow.selected !== null && accountsWindow.selected.local)
-        syncError: accountsWindow.selected && !accountsWindow.adding
-                   ? (accountsWindow.selected.error || "") : ""
-        account: !accountsWindow.adding ? accountsWindow.selected : null
+          Label {
+            Layout.fillWidth: true
+            text: accountsWindow.selected ? accountsWindow.selected.email : ""
+            font.pixelSize: 20
+            font.weight: Font.DemiBold
+            color: MailStyle.text
+            horizontalAlignment: Text.AlignLeft
+            elide: Text.ElideMiddle
+          }
 
-        onAdded: email => accountsWindow.addedEmail = email.toLowerCase()
-        onSignInOnline: kind => accountsWindow.startSigningIn(kind)
-        onRemoved: {
-          accountsWindow.selectedId = ""
-          accountsWindow.adding = false
+          Label {
+            Layout.fillWidth: true
+            text: qsTr("This account comes from GNOME Online Accounts; change or remove it in the Online Accounts settings.")
+            font.pixelSize: 13
+            color: MailStyle.secondaryText
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignLeft
+          }
+
+          Button {
+            Layout.topMargin: 4
+            visible: mailController.onlineAccountsAvailable
+            text: qsTr("Open Online Accounts")
+            onClicked: mailController.openOnlineAccounts()
+          }
+
+          Label {
+            Layout.fillWidth: true
+            Layout.topMargin: 18
+            text: qsTr("In GXDE Mail")
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+            color: MailStyle.text
+            horizontalAlignment: Text.AlignLeft
+          }
+
+          AccountProfile {
+            Layout.fillWidth: true
+            account: accountsWindow.selected && !accountsWindow.selected.local
+                     ? accountsWindow.selected : null
+          }
+        }
+
+        OnlineSignInPage {
+          id: signInPage
+
+          anchors.fill: parent
+          visible: accountsWindow.signingIn
+        }
+
+        AccountEditor {
+          id: editor
+
+          anchors.fill: parent
+          visible: accountsWindow.adding
+                   || (accountsWindow.selected !== null && accountsWindow.selected.local)
+          syncError: accountsWindow.selected && !accountsWindow.adding
+                     ? (accountsWindow.selected.error || "") : ""
+          account: !accountsWindow.adding ? accountsWindow.selected : null
+
+          onAdded: email => accountsWindow.addedEmail = email.toLowerCase()
+          onSignInOnline: kind => accountsWindow.startSigningIn(kind)
+          onRemoved: {
+            accountsWindow.selectedId = ""
+            accountsWindow.adding = false
+          }
         }
       }
     }

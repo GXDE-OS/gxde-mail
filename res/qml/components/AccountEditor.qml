@@ -37,6 +37,7 @@ Item {
 
   property bool serversEdited: false
   property bool serversShown: !isNew
+  property real serversOpacity: 1
   property string hint: "none"
   property string failedService: ""
   property string requestId: ""
@@ -124,6 +125,19 @@ Item {
       smtpSamePassword: smtpSamePassword.checked,
       allowInsecure: allowInsecure.checked
     })
+  }
+
+  onServersShownChanged: if (serversShown) serversIn.restart()
+
+  NumberAnimation {
+    id: serversIn
+
+    target: editor
+    property: "serversOpacity"
+    from: 0
+    to: 1
+    duration: 200
+    easing.type: Easing.OutQuad
   }
 
   Timer {
@@ -421,18 +435,21 @@ Item {
 
           SectionTitle {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             failed: editor.failedService === "imap"
             text: qsTr("Incoming Mail (IMAP)")
           }
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Server")
           }
 
           RowLayout {
             Layout.fillWidth: true
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             spacing: 8
 
             TextField {
@@ -454,6 +471,7 @@ Item {
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Security")
           }
 
@@ -461,6 +479,7 @@ Item {
             id: imapSecurity
 
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             onActivated: index => {
               editor.serversEdited = true
               editor.portFor(imapPort, index, [993, 143, 143])
@@ -469,6 +488,7 @@ Item {
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("User name")
           }
 
@@ -477,23 +497,27 @@ Item {
 
             Layout.fillWidth: true
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             placeholderText: emailField.text.trim() || qsTr("The mail address")
           }
 
           SectionTitle {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             failed: editor.failedService === "smtp"
             text: qsTr("Outgoing Mail (SMTP)")
           }
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Server")
           }
 
           RowLayout {
             Layout.fillWidth: true
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             spacing: 8
 
             TextField {
@@ -515,6 +539,7 @@ Item {
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Security")
           }
 
@@ -522,6 +547,7 @@ Item {
             id: smtpSecurity
 
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             onActivated: index => {
               editor.serversEdited = true
               editor.portFor(smtpPort, index, [465, 587, 25])
@@ -530,6 +556,7 @@ Item {
 
           FieldLabel {
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("User name")
           }
 
@@ -538,6 +565,7 @@ Item {
 
             Layout.fillWidth: true
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             placeholderText: imapUser.text.trim() || emailField.text.trim()
                              || qsTr("The mail address")
           }
@@ -550,12 +578,14 @@ Item {
             id: smtpSamePassword
 
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Sign in with the IMAP password")
             checked: true
           }
 
           FieldLabel {
             visible: editor.serversShown && !smtpSamePassword.checked
+            opacity: editor.serversOpacity
             text: qsTr("Password")
           }
 
@@ -564,6 +594,7 @@ Item {
 
             Layout.fillWidth: true
             visible: editor.serversShown && !smtpSamePassword.checked
+            opacity: editor.serversOpacity
             echoMode: TextInput.Password
             placeholderText: editor.isNew ? "" : qsTr("Unchanged")
           }
@@ -574,6 +605,7 @@ Item {
             Layout.columnSpan: 2
             Layout.topMargin: 10
             visible: editor.serversShown
+            opacity: editor.serversOpacity
             text: qsTr("Allow untrusted certificates (only for a server you know)")
           }
         }
