@@ -206,6 +206,11 @@ GXMainWindow {
       window.showWindow()
     }
 
+    // A mailto: link was opened with GXDE Mail.
+    function onComposeRequested(draft) {
+      window.compose().fill(draft)
+    }
+
     function onSendFinished(id, sent, error) {
       if (sent)
         toast.show(qsTr("Message sent"))

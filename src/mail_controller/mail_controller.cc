@@ -48,6 +48,7 @@
 #include "src/utils/goa_account_handler/goa_account_handler.h"
 #include "src/utils/local_account_store/local_account_store.h"
 #include "src/utils/mail_providers/mail_providers.h"
+#include "src/utils/mailto/mailto.h"
 #include "src/mail_controller/mail_controller.h"
 
 namespace gxde {
@@ -220,6 +221,19 @@ void MailController::OpenMessage(const QString& account_id,
   }
   openMessage(account_id, message_id);
   emit activateRequested();
+}
+
+void MailController::Compose(const QString& link,
+                             const QString& activation_token) {
+  // Lets the new window come to the front on Wayland.
+  if (!activation_token.isEmpty()) {
+    qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+  }
+  compose(link);
+}
+
+void MailController::compose(const QString& link) {
+  emit composeRequested(utils::ParseMailto(link));
 }
 
 void MailController::openMessage(const QString& account_id,

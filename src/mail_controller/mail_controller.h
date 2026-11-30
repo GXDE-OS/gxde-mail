@@ -145,6 +145,12 @@ class MailController : public QObject {
                                const QString& message_id);
 
   /**
+   * @brief Opens a new message filled from the mailto: link @p link, which
+   *        GXDE Mail was asked to open as the default mail program.
+   */
+  Q_INVOKABLE void compose(const QString& link);
+
+  /**
    * @brief Appends the next page of messages for the current label.
    *
    * Reads the page on a worker thread; does nothing while a page is loading.
@@ -256,12 +262,19 @@ class MailController : public QObject {
   void backgroundSyncChanged();
   // The window should come to the front.
   void activateRequested();
+  // A new message is to be written, filled from @p draft: see
+  // utils::ParseMailto().
+  void composeRequested(const QVariantMap& draft);
 
  public slots:
   // A notification of the sync daemon was clicked; see openMessage().
   Q_SCRIPTABLE void OpenMessage(const QString& account_id,
                                 const QString& message_id,
                                 const QString& activation_token);
+  // A mailto: link was opened with GXDE Mail while this window runs; see
+  // compose().
+  Q_SCRIPTABLE void Compose(const QString& link,
+                            const QString& activation_token);
 
  private slots:
   // ObjectManager signals of GNOME Online Accounts.
