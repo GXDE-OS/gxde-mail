@@ -38,12 +38,11 @@ depends=(
   'util-linux-libs'
   'xz'
   'zlib'
+  'gnome-keyring'
+  'gnome-online-accounts'
+  'gnome-online-accounts-gtk'
 )
 makedepends=('cmake' 'tidy')
-optdepends=(
-  'gnome-keyring: keep the passwords of IMAP accounts'
-  'gnome-online-accounts: use the accounts of GNOME Online Accounts'
-)
 
 build() {
   # With a space in the path, as in "Mail Client", configure and CMake split

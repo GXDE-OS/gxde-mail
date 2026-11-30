@@ -1,5 +1,9 @@
 2026-11-30  CharOfString  <root@charofstring.cc>
 
+	* debian/control: Enforcing GOA account GTK interface.
+
+	* ChangeLog, README.md, arch/PKGBUILD, debian/changelog: 1.0.2-gxde1.
+
 	* CMakeLists.txt, res/icons.qrc, res/icons/, res/qml.qrc, res/qml/,
 	res/translations/, src/main.cc, src/utils/: Add MS/Google account via
 	GOA.
