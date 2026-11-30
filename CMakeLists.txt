@@ -184,9 +184,9 @@ configure_file(res/org.gxde.Mail.Daemon.service.in
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.gxde.Mail.Daemon.service
   DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 
-# The license of GXDE Mail, and those of the third-party works in it (NOTICES).
+# The license of GXDE Mail, and those of the third-party works in it (NOTICE).
 set(GXDE_MAIL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/gxde-mail)
-install(FILES COPYING NOTICES DESTINATION ${GXDE_MAIL_DOCDIR})
+install(FILES COPYING NOTICE DESTINATION ${GXDE_MAIL_DOCDIR})
 install(DIRECTORY LICENSES DESTINATION ${GXDE_MAIL_DOCDIR})
 
 # A MailSync built apart (lib/make-mailsync, or lib/README.md): installed
