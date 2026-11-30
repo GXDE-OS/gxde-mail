@@ -1,4 +1,45 @@
+2026-11-30  CharOfString  <root@charofstring.cc>
+
+	* arch/PKGBUILD, debian/changelog: 1.0.1-1.
+
+	* CMakeLists.txt, res/gxde-mail.desktop, src/main.cc,
+	src/utils/mailto/mailto.cc, src/utils/mailto/mailto.h: Default mail
+	client.
+
+	* res/qml/components/ComposeWindow.qml: Composer fill draft.
+
+	* res/qml/main.qml, src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h: Composer QML invoke.
+
+	* src/mail_editor/message_editor.cc, src/mail_editor/message_editor.h:
+	Insert plain text.
+
+	* debian/changelog: 1.0.0-1.
+
+	* .github/workflows/deepin-25-builder.yml: Make Deepin25 build only
+	happening on tag/manual.
+
+	* CMakeLists.txt, NOTICE, arch/, res/, src/: Renamed gxde_mail ->
+	gxde-mail.
+
+	* res/qml/components/AccountsWindow.qml,
+	res/translations/translation.conf: Updated translations for GOA
+	account.
+
+	* .github/workflows/deepin-25-builder.yml: Added Deepin 25 CI.
+
+	* CMakeLists.txt, cmake/GxdeMailGxtk.cmake, res/gxde-mail.desktop,
+	res/qml/components/AccountsWindow.qml, res/qml/main.qml, src/main.cc,
+	src/utils/quit_watcher/quit_watcher.cc,
+	src/utils/quit_watcher/quit_watcher.h: Fixed Deepin 25 build.
+
+	* README.md, doc/screenshot.png: Updated README.
+
+	* CMakeLists.txt, res/, src/: Added app icon.
+
 2026-11-29  CharOfString  <root@charofstring.cc>
+
+	* ChangeLog, update-changelog: Added GNU changelog.
 
 	* CMakeLists.txt, NOTICE, arch/PKGBUILD, cmake/GxdeMailGxtk.cmake,
 	debian/control, debian/copyright, debian/rules, src/main.cc: Handle

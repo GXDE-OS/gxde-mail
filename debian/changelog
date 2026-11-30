@@ -1,3 +1,9 @@
+gxde-mail (1.0.1-1) UNRELEASED; urgency=medium
+
+  * Supports default mail app handler.
+
+ -- CharOfString <root@charofstring.cc>  Mon, 30 Nov 2026 02:24:14 -0600
+
 gxde-mail (1.0.0-1) UNRELEASED; urgency=medium
 
   * Added Deepin 25 build.
