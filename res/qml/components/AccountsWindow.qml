@@ -269,11 +269,12 @@ GXMainWindow {
           }
         }
 
-        // GNOME Online Accounts signs in to these with OAuth2.
+        // Its settings add the accounts it signs in to with OAuth2, such as
+        // Gmail and Exchange, and change or remove them.
         SideButton {
           visible: mailController.onlineAccountsAvailable
           mailIcon: "goa_connector"
-          text: qsTr("Add Gmail/Exchange Account")
+          text: qsTr("Manage GNOME Online Accounts")
           onClicked: mailController.openOnlineAccounts()
         }
 
