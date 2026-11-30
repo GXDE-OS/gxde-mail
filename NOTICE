@@ -9,7 +9,7 @@ licenses of the third-party libraries, data and icons that GXDE Mail uses,
 listed below. Each of those works keeps its own license.
 
 
-Built into gxde_mail and gxde_mail_daemon
+Built into gxde-mail and gxde-mail-daemon
 -----------------------------------------
 
 Abseil
@@ -18,12 +18,12 @@ Abseil
   Text:    LICENSES/abseil-cpp.txt
 
 Tabler Icons
-  Source:  res/icons/tabler (built into gxde_mail)
+  Source:  res/icons/tabler (built into gxde-mail)
   License: MIT, Copyright (c) 2020-2026 Paweł Kuna
   Text:    LICENSES/tabler-icons.txt
 
 MailCore 2 provider list (providers.json)
-  Source:  lib/mailspring_sync/Vendor/mailcore2/resources (built into gxde_mail)
+  Source:  lib/mailspring_sync/Vendor/mailcore2/resources (built into gxde-mail)
   License: BSD-3-Clause, Copyright (C) 2001 - 2013 MailCore team
   Text:    LICENSES/mailcore2.txt
 

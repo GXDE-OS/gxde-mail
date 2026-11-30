@@ -7,7 +7,7 @@ The icons under the directory `tabler` are from *Tabler Icons*
 Copyright (c) 2020-2026 Paweł Kuna, licensed under the MIT License. The license
 text is in [LICENSES/tabler-icons.txt](../../LICENSES/tabler-icons.txt); it must
 go along with every copy of GXDE Mail, since the icons are built into the
-`gxde_mail` binary (see `res/icons.qrc`), and it is installed with the other
+`gxde-mail` binary (see `res/icons.qrc`), and it is installed with the other
 license texts.
 
 The files were renamed after what GXDE Mail uses them for; their SVG content is

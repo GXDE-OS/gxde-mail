@@ -172,6 +172,9 @@ target_link_libraries(gxde_mail_daemon
   absl::log_initialize
 )
 
+# The programs are gxde-mail and gxde-mail-daemon.
+set_target_properties(gxde_mail PROPERTIES OUTPUT_NAME gxde-mail)
+set_target_properties(gxde_mail_daemon PROPERTIES OUTPUT_NAME gxde-mail-daemon)
 install(TARGETS gxde_mail gxde_mail_daemon
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES res/gxde-mail.desktop

@@ -27,11 +27,11 @@ namespace gxde {
 namespace mail {
 namespace utils {
 
-// The sync daemon, gxde_mail_daemon.
+// The sync daemon, gxde-mail-daemon.
 inline constexpr char kDaemonService[] = "org.gxde.Mail.Daemon";
 inline constexpr char kDaemonPath[] = "/org/gxde/Mail/Daemon";
 inline constexpr char kDaemonInterface[] = "org.gxde.Mail.Daemon";
-// The mail window, gxde_mail.
+// The mail window, gxde-mail.
 inline constexpr char kAppService[] = "org.gxde.Mail";
 inline constexpr char kAppPath[] = "/org/gxde/Mail";
 inline constexpr char kAppInterface[] = "org.gxde.Mail";

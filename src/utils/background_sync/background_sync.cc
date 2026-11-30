@@ -32,8 +32,8 @@ namespace utils {
 namespace {
 
 constexpr char kEnabledKey[] = "BackgroundSync/Enabled";
-constexpr char kDaemonName[] = "gxde_mail_daemon";
-constexpr char kAppName[] = "gxde_mail";
+constexpr char kDaemonName[] = "gxde-mail-daemon";
+constexpr char kAppName[] = "gxde-mail";
 
 QString ConfigDir() {
   return QStandardPaths::writableLocation(

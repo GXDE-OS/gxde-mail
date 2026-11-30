@@ -31,6 +31,7 @@
 #include "src/mail_editor/message_editor.h"
 #include "src/mail_signature/signature_manager.h"
 #include "src/translation_loader/translation_loader.h"
+#include "src/utils/background_sync/background_sync.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 #include "src/utils/mail_icon_provider/mail_icon_provider.h"
 #include "src/utils/quit_watcher/quit_watcher.h"
@@ -87,6 +88,11 @@ int main(int argc, char* argv[]) {
   // running; the tray's Quit item ends the application.
   QGuiApplication::setQuitOnLastWindowClosed(false);
   QGuiApplication app(argc, argv);
+  // Not the program's name, gxde-mail: the name the accounts, mail and
+  // settings have been kept under, shared with the daemon.  Without an
+  // organization name, which would move them to ~/.local/share/GXDE/gxde_mail.
+  QCoreApplication::setApplicationName(
+      QString::fromLatin1(gxde::mail::utils::kApplicationName));
 
   // Before anything asks for a translation, including the QML.
   gxde::mail::TranslationLoader translator(
@@ -94,10 +100,6 @@ int main(int argc, char* argv[]) {
       gxde::mail::LanguageType::kEnUs);
   QCoreApplication::installTranslator(&translator);
 
-  // Keep the executable-derived application name and do not set an
-  // organization name: QStandardPaths would then use
-  // ~/.local/share/GXDE/gxde_mail instead of the existing
-  // ~/.local/share/gxde_mail MailSync cache.
   QGuiApplication::setApplicationDisplayName(
       QCoreApplication::translate("main", "GXDE Mail"));
   const QString theme_mail_icon = ThemeMailIcon();

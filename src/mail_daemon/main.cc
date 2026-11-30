@@ -13,7 +13,7 @@
  * You should have received a copy of the GNU General Public License along with
  * this program. If not, see <https://www.gnu.org/licenses/>.
  * -----------------------------------------------------------------------------
- * Main entry of the GXDE Mail sync daemon, gxde_mail_daemon.  It starts at
+ * Main entry of the GXDE Mail sync daemon, gxde-mail-daemon.  It starts at
  * login, or with the mail window, and runs MailSync for every account.
  */
 

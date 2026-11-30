@@ -34,7 +34,7 @@ namespace mail {
 namespace utils {
 
 /**
- * @brief Asks the sync daemon, gxde_mail_daemon, to sync, fetch and send,
+ * @brief Asks the sync daemon, gxde-mail-daemon, to sync, fetch and send,
  *        and passes on what it tells.
  *
  * The daemon is started when it does not run; calls made meanwhile wait for
