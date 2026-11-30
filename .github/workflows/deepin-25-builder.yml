@@ -1,0 +1,129 @@
+name: Deepin 25
+run-name: Building ${{ github.repository }} on Deepin 25
+
+# Builds the package on a bare Deepin 25 (crimson) with Deepin's sources alone,
+# as Deepin builds it: without the GXDE sources there is no GXTK7, and GXDE Mail
+# builds its own (cmake/GxdeMailGxtk.cmake).
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+  pull_request:
+
+env:
+  MIRROR: https://mirrors.kernel.org/deepin/beige/
+  SUITE: crimson
+
+jobs:
+  build:
+    name: Deepin 25 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            multiarch: x86_64-linux-gnu
+            runner: ubuntu-24.04
+          - arch: arm64
+            multiarch: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ROOTFS: ${{ github.workspace }}/rootfs
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          path: gxde-mail
+
+      - name: Install debootstrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap
+
+      - name: Bootstrap Deepin 25
+        run: |
+          # debootstrap does not know crimson; it is bootstrapped like Debian.
+          sudo tee /usr/share/debootstrap/scripts/$SUITE > /dev/null <<'EOF'
+          mirror_style release
+          download_style apt
+          finddebs_style from-indices
+          variants - buildd fakechroot minbase
+          keyring /usr/share/keyrings/debian-archive-keyring.gpg
+          default_mirror https://community-packages.deepin.com/deepin/beige/
+
+          if [ -e "$DEBOOTSTRAP_DIR/scripts/debian-common" ]; then
+            . "$DEBOOTSTRAP_DIR/scripts/debian-common"
+          elif [ -e /debootstrap/debian-common ]; then
+            . /debootstrap/debian-common
+          elif [ -e "$DEBOOTSTRAP_DIR/debian-common" ]; then
+            . "$DEBOOTSTRAP_DIR/debian-common"
+          else
+            error 1 NOCOMMON "File not found: debian-common"
+          fi
+          EOF
+          # Deepin's keyring is in the rootfs once it is bootstrapped, which
+          # apt there checks the sources with.
+          sudo debootstrap --no-check-gpg --variant=buildd \
+            --include=ca-certificates,deepin-keyring \
+            --arch=${{ matrix.arch }} $SUITE "$ROOTFS" "$MIRROR"
+          # Deepin's sources alone.
+          echo "deb $MIRROR $SUITE main commercial community" \
+            | sudo tee "$ROOTFS/etc/apt/sources.list"
+          sudo cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+          for dir in proc sys dev dev/pts; do
+            sudo mount --bind /$dir "$ROOTFS/$dir"
+          done
+
+      - name: Install build dependencies
+        run: |
+          sudo mkdir -p "$ROOTFS/build"
+          sudo cp -a gxde-mail "$ROOTFS/build/"
+          sudo chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive bash -euxc '
+            apt-get update
+            apt-get full-upgrade -y
+            cd /build/gxde-mail
+            apt-get build-dep -y ./
+          '
+
+      - name: Build
+        run: |
+          sudo chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive \
+            DEB_BUILD_OPTIONS=parallel=$(nproc) bash -euxc '
+            cd /build/gxde-mail
+            dpkg-buildpackage -b -us -uc
+          '
+          mkdir -p debs
+          cp "$ROOTFS"/build/*.deb debs/
+          ls -l debs
+
+      - name: Check the package
+        run: |
+          deb=$(ls debs/gxde-mail_*.deb)
+          dpkg-deb -I "$deb"
+          paths=$(dpkg-deb -c "$deb" | awk '{ print $6 }')
+          # GXTK7, built here as Deepin has none, and MailSync.
+          for path in \
+              ./usr/bin/gxde_mail \
+              ./usr/bin/gxde_mail_daemon \
+              ./usr/libexec/gxde-mail/mailspring_sync/mailsync \
+              ./usr/lib/${{ matrix.multiarch }}/gxde-mail/qml/QtQuick/Controls/Gxde/qmldir \
+              ./usr/share/applications/gxde-mail.desktop \
+              ./usr/share/icons/hicolor/scalable/apps/gxde-mail.svg; do
+            if ! grep -qxF "$path" <<< "$paths"; then
+              echo "::error::$path is missing from $deb"
+              exit 1
+            fi
+          done
+
+      # Released by program-builder.yml, through GXDE's builds.
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: gxde-mail-deepin25-${{ matrix.arch }}
+          path: debs/*.deb
