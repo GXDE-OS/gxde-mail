@@ -29,20 +29,40 @@ Rectangle {
   property string name
   // Picks the color; the address keeps it stable across display names.
   property string colorKey: name
+  // A round picture instead of the letter, if any.
+  property string source
+  readonly property bool pictured: picture.status === Image.Ready
 
   implicitWidth: 36
   implicitHeight: 36
   radius: width / 2
-  color: MailUtils.avatarColor(colorKey)
+  color: pictured ? "transparent" : MailUtils.avatarColor(colorKey)
   antialiasing: true
 
-  gradient: Gradient {
+  gradient: pictured ? null : letterGradient
+
+  Gradient {
+    id: letterGradient
+
     GradientStop { position: 0; color: Qt.lighter(avatar.color, 1.12) }
     GradientStop { position: 1; color: avatar.color }
   }
 
+  Image {
+    id: picture
+
+    anchors.fill: parent
+    source: avatar.source
+    sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+    sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+    smooth: true
+    mipmap: true
+    asynchronous: true
+  }
+
   Text {
     anchors.centerIn: parent
+    visible: !avatar.pictured
     text: MailUtils.initial(avatar.name)
     color: "#ffffff"
     font.pixelSize: Math.round(avatar.height * 0.42)

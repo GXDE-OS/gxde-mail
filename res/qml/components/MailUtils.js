@@ -32,6 +32,18 @@ const kRoleOrder = [
 ]
 
 /**
+ * The name an account is shown by in GXDE Mail: the user's name for it, else
+ * its own; empty when it has none but its address.
+ */
+function accountName(account) {
+  if (!account)
+    return ""
+  if (account.displayName)
+    return account.displayName
+  return account.name && account.name !== account.email ? account.name : ""
+}
+
+/**
  * Splits "Name <mail@host>" into { name, email }.
  */
 function parseAddress(text) {

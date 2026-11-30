@@ -26,6 +26,7 @@ depends=(
   'qt6-declarative'
   'qt6-svg'
   'qt6-webengine'
+  'wayland'
   # MailSync
   'c-ares'
   'curl'

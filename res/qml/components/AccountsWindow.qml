@@ -24,6 +24,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 
 import "."
+import "MailUtils.js" as MailUtils
 
 GXMainWindow {
   id: accountsWindow
@@ -228,8 +229,9 @@ GXMainWindow {
                   anchors.verticalCenter: parent.verticalCenter
                   width: 32
                   height: 32
-                  name: accountRow.modelData.name || accountRow.modelData.email
+                  name: MailUtils.accountName(accountRow.modelData) || accountRow.modelData.email
                   colorKey: accountRow.modelData.email
+                  source: accountRow.modelData.avatar
                 }
 
                 Column {
@@ -242,7 +244,7 @@ GXMainWindow {
 
                   Label {
                     width: parent.width
-                    text: accountRow.modelData.email
+                    text: MailUtils.accountName(accountRow.modelData) || accountRow.modelData.email
                     font.pixelSize: 13
                     font.weight: accountRow.current ? Font.DemiBold : Font.Normal
                     color: accountRow.current ? MailStyle.accent : MailStyle.text
@@ -252,8 +254,10 @@ GXMainWindow {
 
                   Label {
                     width: parent.width
-                    text: accountRow.modelData.local ? qsTr("IMAP and SMTP")
-                                                     : qsTr("GNOME Online Account")
+                    text: MailUtils.accountName(accountRow.modelData)
+                          ? accountRow.modelData.email
+                          : accountRow.modelData.local ? qsTr("IMAP and SMTP")
+                          : qsTr("GNOME Online Account")
                     font.pixelSize: 11
                     color: MailStyle.secondaryText
                     elide: Text.ElideRight
@@ -308,30 +312,22 @@ GXMainWindow {
       border.width: 1
       border.color: MailStyle.border
 
-      // A GNOME Online Accounts account: shown only.
+      // A GNOME Online Accounts account: shown, and how GXDE Mail shows it.
       ColumnLayout {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 80, 420)
+        x: 32
+        y: 24
+        width: Math.min(parent.width - 64, 600)
         visible: !accountsWindow.adding && accountsWindow.selected !== null
                  && !accountsWindow.selected.local
-        spacing: 12
-
-        LetterAvatar {
-          Layout.alignment: Qt.AlignHCenter
-          Layout.preferredWidth: 64
-          Layout.preferredHeight: 64
-          name: accountsWindow.selected ? (accountsWindow.selected.name
-                                           || accountsWindow.selected.email) : ""
-          colorKey: accountsWindow.selected ? accountsWindow.selected.email : ""
-        }
+        spacing: 10
 
         Label {
           Layout.fillWidth: true
           text: accountsWindow.selected ? accountsWindow.selected.email : ""
-          font.pixelSize: 18
+          font.pixelSize: 20
           font.weight: Font.DemiBold
           color: MailStyle.text
-          horizontalAlignment: Text.AlignHCenter
+          horizontalAlignment: Text.AlignLeft
           elide: Text.ElideMiddle
         }
 
@@ -341,15 +337,30 @@ GXMainWindow {
           font.pixelSize: 13
           color: MailStyle.secondaryText
           wrapMode: Text.Wrap
-          horizontalAlignment: Text.AlignHCenter
+          horizontalAlignment: Text.AlignLeft
         }
 
         Button {
-          Layout.alignment: Qt.AlignHCenter
           Layout.topMargin: 4
           visible: mailController.onlineAccountsAvailable
           text: qsTr("Open Online Accounts")
           onClicked: mailController.openOnlineAccounts()
+        }
+
+        Label {
+          Layout.fillWidth: true
+          Layout.topMargin: 18
+          text: qsTr("In GXDE Mail")
+          font.pixelSize: 14
+          font.weight: Font.DemiBold
+          color: MailStyle.text
+          horizontalAlignment: Text.AlignLeft
+        }
+
+        AccountProfile {
+          Layout.fillWidth: true
+          account: accountsWindow.selected && !accountsWindow.selected.local
+                   ? accountsWindow.selected : null
         }
       }
 
@@ -362,6 +373,7 @@ GXMainWindow {
                  || (accountsWindow.selected !== null && accountsWindow.selected.local)
         syncError: accountsWindow.selected && !accountsWindow.adding
                    ? (accountsWindow.selected.error || "") : ""
+        account: !accountsWindow.adding ? accountsWindow.selected : null
 
         onAdded: email => accountsWindow.addedEmail = email.toLowerCase()
         onRemoved: {

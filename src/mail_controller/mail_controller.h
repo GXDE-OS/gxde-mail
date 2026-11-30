@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "src/models/account_configuration/account_info.h"
+#include "src/utils/account_profile_store/account_profile_store.h"
 #include "src/utils/daemon_client/daemon_client.h"
 #include "src/utils/keyring_unlocker/keyring_unlocker.h"
 #include "src/utils/mailsync_handler/mailsync_handler.h"
@@ -269,6 +270,21 @@ class MailController : public QObject {
    */
   Q_INVOKABLE QString removeAccount(const QString& id);
 
+  /**
+   * @brief Sets the name an account is shown by in GXDE Mail, which nobody
+   *        else sees; empty for its own.
+   * @return An error, or an empty string.
+   */
+  Q_INVOKABLE QString setAccountDisplayName(const QString& id,
+                                            const QString& name);
+
+  /**
+   * @brief Sets an account's picture in GXDE Mail from the image @p file;
+   *        an empty URL takes it away, for the letter.
+   * @return An error, or an empty string.
+   */
+  Q_INVOKABLE QString setAccountAvatar(const QString& id, const QUrl& file);
+
   bool onlineAccountsAvailable() const;
 
   /**
@@ -331,6 +347,8 @@ class MailController : public QObject {
     models::AccountInfo info;
     std::vector<utils::MailsyncLabel> labels;
     QString sync_error;
+    // Its picture when it has none of its own: the user's on this computer.
+    QString system_avatar;
   };
 
   /**
@@ -373,6 +391,8 @@ class MailController : public QObject {
   void SetBusy(bool busy);
 
   QVariantMap AccountToVariant(const models::AccountInfo& info) const;
+  // Saves profiles_, and shows the accounts with it.
+  QString SaveProfiles();
   QVariantMap LabelToVariant(const utils::MailsyncLabel& label) const;
   QVariantMap MessageToVariant(const utils::MailsyncMessage& message) const;
   // The current account's label or folder at @p label_index; empty when
@@ -383,6 +403,10 @@ class MailController : public QObject {
 
   std::vector<AccountEntry> account_entries_;
   QVariantList accounts_;
+  // How the accounts are shown in GXDE Mail.
+  utils::AccountProfileStore profiles_;
+  // See AccountEntry::system_avatar.
+  QString system_avatar_;
   QVariantList labels_;
   QVariantList messages_;
   int account_index_ = -1;

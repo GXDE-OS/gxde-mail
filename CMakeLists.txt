@@ -43,6 +43,8 @@ find_package(Qt6
 # The keyring, for the passwords of the accounts added in GXDE Mail.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
+# Whether the session is GXDE-Wlcom's (src/utils/user_info).
+pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 
 set(ABSL_PROPAGATE_CXX_STD ON)
 set(ABSL_BUILD_TESTING OFF)
@@ -123,6 +125,13 @@ add_executable(gxde_mail
   src/mail_editor/message_editor.h
   src/mail_signature/signature_manager.cc
   src/mail_signature/signature_manager.h
+  src/utils/account_profile_store/account_profile_store.cc
+  src/utils/account_profile_store/account_profile_store.h
+  src/utils/user_info/dbus_def.h
+  src/utils/user_info/gxde_wlcom.cc
+  src/utils/user_info/gxde_wlcom.h
+  src/utils/user_info/user_info.cc
+  src/utils/user_info/user_info.h
   src/utils/daemon_client/daemon_client.cc
   src/utils/daemon_client/daemon_client.h
   src/utils/exposure_watcher/exposure_watcher.cc
@@ -150,8 +159,12 @@ target_link_libraries(gxde_mail
   Qt::WebEngineQuick
   gxde_mail_core
   gxde_mail_translation_loader
+  PkgConfig::WAYLAND_CLIENT
+  absl::check
   absl::log
   absl::log_initialize
+  absl::str_format
+  absl::strings
 )
 
 # The sync daemon: runs MailSync for every account and tells of new mail.

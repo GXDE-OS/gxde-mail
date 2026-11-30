@@ -32,6 +32,8 @@ Item {
   property string accountId: ""
   readonly property bool isNew: accountId.length === 0
   property string syncError: ""
+  // The entry of mailController.accounts edited, once it is saved.
+  property var account: null
 
   property bool serversEdited: false
   property bool serversShown: !isNew
@@ -272,6 +274,18 @@ Item {
               verticalAlignment: Text.AlignVCenter
               horizontalAlignment: Text.AlignLeft
             }
+          }
+
+          SectionTitle {
+            visible: !editor.isNew && editor.account !== null
+            text: qsTr("In GXDE Mail")
+          }
+
+          AccountProfile {
+            Layout.columnSpan: 2
+            Layout.fillWidth: true
+            visible: !editor.isNew && editor.account !== null
+            account: editor.account && editor.account.local ? editor.account : null
           }
 
           SectionTitle {

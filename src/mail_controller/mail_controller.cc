@@ -540,6 +540,16 @@ QVariantMap MailController::AccountToVariant(
   result.insert(QStringLiteral("id"), info.id);
   result.insert(QStringLiteral("email"), info.email);
   result.insert(QStringLiteral("name"), info.full_name);
+  // Shown in GXDE Mail alone: the user's name for it, empty for its own, and
+  // its picture, empty for the letter.
+  const utils::AccountProfile profile = profiles_.profiles.value(info.id);
+  result.insert(QStringLiteral("displayName"), profile.display_name);
+  const QString avatar = utils::AccountProfileStore::AvatarPath(profile);
+  result.insert(QStringLiteral("avatar"),
+                avatar.isEmpty() ? system_avatar_
+                                 : QUrl::fromLocalFile(avatar).toString());
+  // Whether the picture is its own, rather than the user's on this computer.
+  result.insert(QStringLiteral("ownAvatar"), !avatar.isEmpty());
   // Added in GXDE Mail, rather than in GNOME Online Accounts.
   result.insert(QStringLiteral("local"),
                 info.account_provider == models::AccountProvider::kLocal);
@@ -830,6 +840,8 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
                std::make_move_iterator(local_infos.end()));
 
   const QVariantMap sync_errors = utils::DaemonClient::Errors();
+  // Asked of the system here, off the window's thread.
+  const QString system_avatar = utils::AccountProfileStore::SystemAvatar();
   utils::MailsyncHandler mailsync_handler;
   for (const models::AccountInfo& info : infos) {
     if (cancel->load()) {
@@ -838,6 +850,7 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
     AccountEntry entry;
     entry.info = info;
     entry.sync_error = sync_errors.value(info.id).toString();
+    entry.system_avatar = system_avatar;
 
     // A new account has no cache until the daemon synced it a while.
     const bool synced = QFileInfo::exists(
@@ -874,6 +887,13 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
   const bool first_load = account_entries_.empty();
 
   account_entries_ = std::move(entries);
+  system_avatar_ = account_entries_.empty()
+                       ? QString()
+                       : account_entries_.front().system_avatar;
+  QString profiles_error;
+  if (!profiles_.Load(&profiles_error)) {
+    qWarning().noquote() << profiles_error;
+  }
   accounts_.clear();
   QString first_error;
   for (const AccountEntry& entry : account_entries_) {
@@ -1330,6 +1350,12 @@ QString MailController::removeAccount(const QString& id) {
     if (!store.Remove(id, &error)) {
       return error;
     }
+    if (profiles_.profiles.remove(id) > 0) {
+      const QString profile_error = SaveProfiles();
+      if (!profile_error.isEmpty()) {
+        qWarning().noquote() << profile_error;
+      }
+    }
     // MailSync works on its data until the daemon stops it.
     daemon_.ReloadAccountsAndWait(kReleaseAccountTimeoutMs);
     utils::MailsyncHandler::RemoveAccountData(info);
@@ -1338,6 +1364,47 @@ QString MailController::removeAccount(const QString& id) {
   }
   return error.isEmpty() ? tr("This account is not one added in GXDE Mail.")
                          : error;
+}
+
+QString MailController::setAccountDisplayName(const QString& id,
+                                              const QString& name) {
+  const QString trimmed = name.simplified();
+  if (profiles_.profiles.value(id).display_name == trimmed) {
+    return {};
+  }
+  profiles_.profiles[id].display_name = trimmed;
+  return SaveProfiles();
+}
+
+QString MailController::setAccountAvatar(const QString& id, const QUrl& file) {
+  if (file.isEmpty()) {
+    profiles_.profiles[id].avatar.clear();
+    return SaveProfiles();
+  }
+  QString error;
+  if (!profiles_.SetAvatar(id, file.toLocalFile(), &error)) {
+    return error;
+  }
+  return SaveProfiles();
+}
+
+QString MailController::SaveProfiles() {
+  QString error;
+  if (!profiles_.Save(&error)) {
+    return error;
+  }
+  for (int i = 0; i < static_cast<int>(account_entries_.size()); ++i) {
+    QVariantMap account = accounts_[i].toMap();
+    const QVariantMap shown = AccountToVariant(account_entries_[i].info);
+    account.insert(QStringLiteral("displayName"),
+                   shown.value(QStringLiteral("displayName")));
+    account.insert(QStringLiteral("avatar"), shown.value(QStringLiteral("avatar")));
+    account.insert(QStringLiteral("ownAvatar"),
+                   shown.value(QStringLiteral("ownAvatar")));
+    accounts_[i] = account;
+  }
+  emit accountsChanged();
+  return {};
 }
 
 void MailController::WithKeyring(std::function<void()> then) {

@@ -59,9 +59,7 @@ Rectangle {
                                         ? mailController.accounts[mailController.accountIndex]
                                         : null
   // GOA often sets the name to the address itself.
-  readonly property string accountName: currentAccount && currentAccount.name
-                                        && currentAccount.name !== currentAccount.email
-                                        ? currentAccount.name : ""
+  readonly property string accountName: MailUtils.accountName(currentAccount)
 
   // The labels sorted for display: system folders first, then user labels.
   // Each entry keeps the index the controller knows it by.
@@ -561,6 +559,7 @@ Rectangle {
             anchors.fill: parent
             name: pane.accountName || (pane.currentAccount ? pane.currentAccount.email : "?")
             colorKey: pane.currentAccount ? pane.currentAccount.email : ""
+            source: pane.currentAccount ? pane.currentAccount.avatar : ""
           }
 
           // Sync state: green when fine, red when the last sync failed.
@@ -635,8 +634,8 @@ Rectangle {
             required property var modelData
             required property int index
 
-            text: modelData.name && modelData.name !== modelData.email
-                  ? "%1 <%2>".arg(modelData.name).arg(modelData.email)
+            text: MailUtils.accountName(modelData)
+                  ? "%1 <%2>".arg(MailUtils.accountName(modelData)).arg(modelData.email)
                   : modelData.email
             checkable: true
             checked: index === mailController.accountIndex

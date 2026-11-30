@@ -380,6 +380,7 @@ GXMainWindow {
                 visible: compose.account !== null
                 name: compose.account ? (compose.account.name || compose.account.email) : ""
                 colorKey: compose.account ? compose.account.email : ""
+                source: compose.account ? compose.account.avatar : ""
               }
 
               Label {

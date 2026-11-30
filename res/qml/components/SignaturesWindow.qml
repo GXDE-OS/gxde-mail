@@ -27,6 +27,7 @@ import QtQuick.Templates as T
 import GxdeMail
 
 import "."
+import "MailUtils.js" as MailUtils
 
 GXMainWindow {
   id: signaturesWindow
@@ -515,8 +516,9 @@ GXMainWindow {
               LetterAvatar {
                 Layout.preferredWidth: 22
                 Layout.preferredHeight: 22
-                name: accountRow.modelData.name || accountRow.modelData.email
+                name: MailUtils.accountName(accountRow.modelData) || accountRow.modelData.email
                 colorKey: accountRow.modelData.email
+                source: accountRow.modelData.avatar
               }
 
               Label {
