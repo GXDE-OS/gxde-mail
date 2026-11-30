@@ -16,6 +16,9 @@
  * Main entry of GXDE Mail.
  */
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
 #include <QDebug>
 #include <QGuiApplication>
 #include <QIcon>
@@ -34,9 +37,39 @@
 #include "src/utils/background_sync/background_sync.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 #include "src/utils/mail_icon_provider/mail_icon_provider.h"
+#include "src/utils/mailto/mailto.h"
 #include "src/utils/quit_watcher/quit_watcher.h"
 
 namespace {
+
+// The mailto: link GXDE Mail was opened with, as the default mail program.
+QString MailtoArgument(const QStringList& arguments) {
+  for (qsizetype i = 1; i < arguments.size(); ++i) {
+    if (gxde::mail::utils::IsMailto(arguments.at(i))) {
+      return arguments.at(i);
+    }
+  }
+  return {};
+}
+
+// Hands @p link to the mail window already running, if there is one.
+bool ComposeInRunningWindow(const QString& link) {
+  using gxde::mail::utils::kAppInterface;
+  using gxde::mail::utils::kAppPath;
+  using gxde::mail::utils::kAppService;
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  if (!bus.isConnected() || !bus.interface()->isServiceRegistered(
+                                QString::fromLatin1(kAppService))) {
+    return false;
+  }
+  QDBusMessage call = QDBusMessage::createMethodCall(
+      QString::fromLatin1(kAppService), QString::fromLatin1(kAppPath),
+      QString::fromLatin1(kAppInterface), QStringLiteral("Compose"));
+  // Lets that window come to the front on Wayland.
+  call << link << qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+  return bus.call(call, QDBus::Block, 5000).type() ==
+         QDBusMessage::ReplyMessage;
+}
 
 // Below this size, in pixels, the icon of GXDE Mail does not read, and the
 // theme's mail icon stands in for it.
@@ -94,6 +127,13 @@ int main(int argc, char* argv[]) {
   QCoreApplication::setApplicationName(
       QString::fromLatin1(gxde::mail::utils::kApplicationName));
 
+  // A mailto: link opened while a mail window runs goes to that window.
+  const QStringList arguments = QCoreApplication::arguments();
+  const QString mailto = MailtoArgument(arguments);
+  if (!mailto.isEmpty() && ComposeInRunningWindow(mailto)) {
+    return 0;
+  }
+
   // Before anything asks for a translation, including the QML.
   gxde::mail::TranslationLoader translator(
       QStringLiteral(":/translations/translation.conf"),
@@ -145,10 +185,12 @@ int main(int argc, char* argv[]) {
   controller.reload();
 
   // Started from a notification of the daemon: --open-message ACCOUNT MESSAGE.
-  const QStringList arguments = QCoreApplication::arguments();
   const qsizetype open = arguments.indexOf(QStringLiteral("--open-message"));
   if (open >= 0 && open + 2 < arguments.size()) {
     controller.openMessage(arguments.at(open + 1), arguments.at(open + 2));
+  }
+  if (!mailto.isEmpty()) {
+    controller.compose(mailto);
   }
   return QGuiApplication::exec();
 }
