@@ -172,9 +172,9 @@ $ makepkg -si
 
 <!-- ROADMAP -->
 ## Roadmap
-- [ ] Avatar system.
-- [ ] Settings system.
-- [ ] Deepin25 packaging.
+- [X] Avatar system.
+- [X] Settings system.
+- [X] Deepin25 packaging.
 
 See the [open issues](https://github.com/GXDE-OS/gxde-mail/issues) for a full list of proposed features (and known issues).
 

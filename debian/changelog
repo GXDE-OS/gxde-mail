@@ -1,3 +1,12 @@
+gxde-mail (1.0.2-1) UNRELEASED; urgency=medium
+
+  * Adds a singleton mode.
+  * Added label management.
+  * Added default account pictures.
+  * Added MS/Google account management via GOA.
+
+ -- CharOfString <root@charofstring.cc>  Mon, 30 Nov 2026 08:45:31 -0600
+
 gxde-mail (1.0.1-1) UNRELEASED; urgency=medium
 
   * Supports default mail app handler.

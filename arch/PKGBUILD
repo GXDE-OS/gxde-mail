@@ -1,7 +1,7 @@
 # Maintainer: CharOfString <root@charofstring.cc>
 
 pkgname=gxde-mail
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc='Mail client for GXDE'
 arch=('x86_64' 'aarch64' 'loong64' 'riscv64')
