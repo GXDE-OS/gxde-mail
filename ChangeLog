@@ -1,5 +1,16 @@
 2026-11-30  CharOfString  <root@charofstring.cc>
 
+	* res/qml/components/AccountEditor.qml,
+	res/qml/components/AccountsWindow.qml,
+	res/qml/components/OnlineSignInPage.qml: Account manager anim.
+
+	* res/qml/main.qml, src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/utils/daemon_client/daemon_client.cc: Open account manager directly
+	if no account is installed.
+
+	* ChangeLog, arch/PKGBUILD, debian/control: Changelog.
+
 	* debian/control: Enforcing GOA account GTK interface.
 
 	* ChangeLog, README.md, arch/PKGBUILD, debian/changelog: 1.0.2-gxde1.

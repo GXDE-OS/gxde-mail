@@ -1,3 +1,10 @@
+gxde-mail (1.0.2-2) UNRELEASED; urgency=medium
+
+  * Make account manager be popped up if no account is configured.
+  * Added animation for account manager.
+
+ -- CharOfString <root@charofstring.cc>  Mon, 30 Nov 2026 09:13:51 -0600
+
 gxde-mail (1.0.2-1) UNRELEASED; urgency=medium
 
   * Adds a singleton mode.
