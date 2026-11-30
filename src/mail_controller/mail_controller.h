@@ -81,6 +81,8 @@ class MailController : public QObject {
       bool bodyIsPlaintext READ bodyIsPlaintext NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+  // The accounts are known: the first load is done.
+  Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
   // Messages are being sent, or wait to be.
   Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
   // GNOME Online Accounts' own window, gnome-online-accounts-gtk, is there.
@@ -114,6 +116,7 @@ class MailController : public QObject {
   bool bodyIsPlaintext() const;
   QString status() const;
   bool busy() const;
+  bool loaded() const;
   bool sending() const;
 
   bool backgroundSync() const;
@@ -304,6 +307,7 @@ class MailController : public QObject {
   void selectedMessageChanged();
   void statusChanged();
   void busyChanged();
+  void loadedChanged();
   void sendingChanged();
   // @p error is empty when the message was sent.
   void sendFinished(const QString& id, bool sent, const QString& error);
@@ -415,6 +419,7 @@ class MailController : public QObject {
   utils::MailsyncBody body_;
   QString status_;
   bool busy_ = false;
+  bool loaded_ = false;
   bool loading_more_ = false;
   int messages_generation_ = 0;
   // A load runs on a worker thread.

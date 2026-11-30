@@ -63,15 +63,33 @@ GXMainWindow {
 
   // The accounts window; one at a time.
   property var accountsWindow: null
+  property bool awaitingAccount: false
 
   function manageAccounts() {
     if (!accountsWindow) {
       accountsWindow = accountsComponent.createObject(window)
-      accountsWindow.closing.connect(() => window.accountsWindow = null)
+      accountsWindow.closing.connect(() => {
+        window.accountsWindow = null
+        // Closed without adding one: there is nothing to show.
+        if (window.awaitingAccount && !window.visible
+            && mailController.accounts.length === 0)
+          Qt.quit()
+      })
     }
     accountsWindow.show()
     accountsWindow.raise()
     accountsWindow.requestActivate()
+  }
+
+  // The first window: this one, or the accounts window when there is no
+  // account yet.
+  function showFirstWindow() {
+    if (mailController.accounts.length > 0) {
+      showWindow()
+      return
+    }
+    awaitingAccount = !window.visible
+    manageAccounts()
   }
 
   property var signaturesWindow: null
@@ -97,7 +115,8 @@ GXMainWindow {
   height: 860
   minimumWidth: 1000
   minimumHeight: 620
-  visible: true
+  // Shown once the accounts are known; see showFirstWindow().
+  visible: false
   title: qsTr("GXDE Mail")
   windowColor: MailStyle.chrome
 
@@ -205,12 +224,34 @@ GXMainWindow {
   aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
   aboutDialog.license: qsTr("GXDE Mail is released under the GNU GPL, version 3 or later.")
 
+  Timer {
+    interval: 6000
+    running: !mailController.loaded
+    onTriggered: window.showWindow()
+  }
+
   Connections {
     target: mailController
 
-    // A notification of new mail was clicked.
+
     function onActivateRequested() {
-      window.showWindow()
+      if (mailController.loaded)
+        window.showFirstWindow()
+      else
+        window.showWindow()
+    }
+
+    function onLoadedChanged() {
+      window.showFirstWindow()
+    }
+
+    function onAccountsChanged() {
+      if (!window.awaitingAccount || mailController.accounts.length === 0)
+        return
+      window.awaitingAccount = false
+      window.show()
+      if (window.accountsWindow)
+        window.accountsWindow.raise()
     }
 
     // A mailto: link was opened with GXDE Mail.

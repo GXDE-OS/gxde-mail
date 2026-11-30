@@ -138,8 +138,9 @@ QVariantMap DaemonClient::Errors() {
           QString::fromLatin1(kDaemonService))) {
     return {};
   }
+
   const QDBusMessage reply =
-      bus.call(NewCall(QStringLiteral("Errors")), QDBus::Block, 3000);
+      bus.call(NewCall(QStringLiteral("Errors")), QDBus::Block, 500);
   if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
     return {};
   }

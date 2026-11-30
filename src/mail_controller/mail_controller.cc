@@ -428,6 +428,8 @@ QString MailController::status() const { return status_; }
 
 bool MailController::busy() const { return busy_; }
 
+bool MailController::loaded() const { return loaded_; }
+
 bool MailController::sending() const {
   return !sends_.isEmpty();
 }
@@ -962,6 +964,9 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
   emit labelIndexChanged();
   emit messagesChanged();
   emit messageIndexChanged();
+  if (!std::exchange(loaded_, true)) {
+    emit loadedChanged();
+  }
 
   // The reader keeps showing the same message's body.
   if (!same_message) {
