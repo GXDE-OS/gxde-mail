@@ -171,6 +171,29 @@ GXMainWindow {
     editor.setSignature(id.length > 0 ? signatureManager.signatureHtml(id) : "")
   }
 
+  function fill(draft) {
+    for (const recipient of draft.to)
+      toField.add(recipient.name, recipient.email)
+    for (const recipient of draft.cc)
+      ccField.add(recipient.name, recipient.email)
+    for (const recipient of draft.bcc)
+      bccField.add(recipient.name, recipient.email)
+    if (draft.cc.length > 0)
+      ccShown = true
+    if (draft.bcc.length > 0)
+      bccShown = true
+    subjectField.text = draft.subject
+    editor.insertPlainText(draft.body)
+
+    // Where the writing goes on.
+    if (draft.to.length === 0)
+      toField.focusInput()
+    else if (draft.subject.length === 0)
+      subjectField.forceActiveFocus()
+    else
+      body.forceActiveFocus()
+  }
+
   function useDefaultSignature() {
     if (!signatureChosen)
       useSignature(account ? signatureManager.defaultSignature(account.id, false) : "")
