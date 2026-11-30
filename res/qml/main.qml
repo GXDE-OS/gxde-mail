@@ -159,7 +159,7 @@ GXMainWindow {
     value: window.windowBackground.isSet
   }
   aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
-  aboutDialog.license: qsTr("GXDE Mail is released under the GPL-3.0.")
+  aboutDialog.license: qsTr("GXDE Mail is released under the GNU GPL, version 3 or later.")
 
   Connections {
     target: mailController

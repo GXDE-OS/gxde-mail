@@ -6,8 +6,10 @@ GXDE Mail is the mail client for GXDE OS.
 WIP.
 
 ## LICENSING
-- GXDE Mail is licensed under *GNU GENERAL PUBLIC LICENSE Version 3*. Please go to 
-[COPYING](./COPYING) to get a copy of the license file.
-- For the vendored third-party libraries, their original licenses are retained, and they are
-licensed under their original license. Please go to [lib/README.md](./lib/README.md) to see the
-vendored third-party library's licensing information.
+- GXDE Mail is licensed under the *GNU General Public License, version 3 or (at
+your option) any later version*. Please go to [COPYING](./COPYING) to get a copy
+of the license.
+- The third-party libraries, data and icons in GXDE Mail keep their own
+licenses. [NOTICES](./NOTICES) lists them, and their license texts are in
+[LICENSES](./LICENSES); see [lib/README.md](./lib/README.md) for where the
+vendored libraries come from and how they were changed.

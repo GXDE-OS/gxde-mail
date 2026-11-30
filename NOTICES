@@ -1,0 +1,97 @@
+GXDE Mail
+Copyright (C) 2026 CharOfString
+
+GXDE Mail is licensed under the GNU General Public License, version 3 or (at
+your option) any later version. Its license is in the file COPYING.
+
+The directory LICENSES does NOT hold the license of GXDE Mail. It holds the
+licenses of the third-party libraries, data and icons that GXDE Mail uses,
+listed below. Each of those works keeps its own license.
+
+
+Built into gxde_mail and gxde_mail_daemon
+-----------------------------------------
+
+Abseil
+  Source:  lib/abseil-cpp (linked statically)
+  License: Apache-2.0; a few CCTZ time zone files are public domain
+  Text:    LICENSES/abseil-cpp.txt
+
+Tabler Icons
+  Source:  res/icons/tabler (built into gxde_mail)
+  License: MIT, Copyright (c) 2020-2026 Paweł Kuna
+  Text:    LICENSES/tabler-icons.txt
+
+MailCore 2 provider list (providers.json)
+  Source:  lib/mailspring_sync/Vendor/mailcore2/resources (built into gxde_mail)
+  License: BSD-3-Clause, Copyright (C) 2001 - 2013 MailCore team
+  Text:    LICENSES/mailcore2.txt
+
+
+In mailsync
+-----------
+
+mailsync is a separate program that GXDE Mail runs, built from Mailspring-Sync
+and the libraries vendored with it under lib/mailspring_sync.
+
+Mailspring-Sync, modified by GXDE Mail (see lib/README.md)
+  Source:  lib/mailspring_sync
+  License: GPL-3.0, Copyright Foundry 376
+  Text:    LICENSES/mailspring-sync.md
+
+MailCore 2
+  Source:  lib/mailspring_sync/Vendor/mailcore2
+  License: BSD-3-Clause
+  Text:    LICENSES/mailcore2.txt
+
+libEtPan! (includes code from sendmail, NetBSD and others)
+  Source:  lib/mailspring_sync/Vendor/libetpan
+  License: BSD-3-Clause and others
+  Text:    LICENSES/libetpan.txt
+
+SQLiteCpp
+  Source:  lib/mailspring_sync/Vendor/SQLiteCpp
+  License: MIT
+  Text:    LICENSES/sqlitecpp.txt
+
+JSON for Modern C++
+  Source:  lib/mailspring_sync/Vendor/nlohmann
+  License: MIT
+  Text:    LICENSES/nlohmann-json.txt
+
+spdlog
+  Source:  lib/mailspring_sync/Vendor/spdlog
+  License: MIT
+  Text:    LICENSES/spdlog.txt
+
+fmt (bundled with spdlog)
+  Source:  lib/mailspring_sync/Vendor/spdlog/fmt/bundled
+  License: BSD-2-Clause
+  Text:    LICENSES/fmt.txt
+
+iCalendarLib
+  Source:  lib/mailspring_sync/Vendor/icalendarlib
+  License: MIT
+  Text:    LICENSES/icalendarlib.txt
+
+Call stack code from the Stanford C++ library
+  Source:  lib/mailspring_sync/Vendor/StanfordCPPLib/stacktrace
+  License: BSD
+  Text:    LICENSES/stacktrace.txt
+
+ICU time zone data
+  Source:  lib/mailspring_sync/Vendor/icu-tzdata
+  License: Unicode-3.0
+  Text:    LICENSES/unicode.txt
+
+mailsync also links these system libraries, some of them statically (see
+lib/mailspring_sync/CMakeLists.txt): libetpan, libxml2, liblzma, zlib,
+ctemplate, libuuid, ICU, OpenSSL, libcurl, Cyrus SASL and c-ares. Whoever ships
+a mailsync binary with them linked in must include their licenses too.
+
+
+Used at run time
+----------------
+
+GXDE Mail links dynamically to Qt 6 (LGPL-3.0), GXTK, GLib, libsecret and the
+GNOME Online Accounts libraries, which are installed separately.

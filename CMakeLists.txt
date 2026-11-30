@@ -2,7 +2,8 @@
 #
 # This program is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
-# Foundation, version 3.
+# Foundation, either version 3 of the License, or (at your option) any later
+# version.
 #
 # This program is distributed in the hope that it will be useful, but WITHOUT
 # ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
@@ -176,3 +177,8 @@ configure_file(res/org.gxde.Mail.Daemon.service.in
   org.gxde.Mail.Daemon.service @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.gxde.Mail.Daemon.service
   DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
+
+# The license of GXDE Mail, and those of the third-party works in it (NOTICES).
+set(GXDE_MAIL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/gxde-mail)
+install(FILES COPYING NOTICES DESTINATION ${GXDE_MAIL_DOCDIR})
+install(DIRECTORY LICENSES DESTINATION ${GXDE_MAIL_DOCDIR})
