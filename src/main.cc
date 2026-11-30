@@ -25,8 +25,7 @@
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
 #include "absl/log/initialize.h"
-
-#include "src/controllers/mail_controller.h"
+#include "mail_controller/mail_controller.h"
 #include "src/controllers/message_editor.h"
 #include "src/translation_loader/translation_loader.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"

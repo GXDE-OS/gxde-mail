@@ -72,10 +72,10 @@ add_executable(gxde_mail
   res/qml.qrc
   res/translations.qrc
   res/data.qrc
-  src/controllers/mail_controller.cc
-  src/controllers/mail_controller.h
-  src/controllers/message_editor.cc
-  src/controllers/message_editor.h
+  src/mail_controller/mail_controller.cc
+  src/mail_controller/mail_controller.h
+  src/mail_editor/message_editor.cc
+  src/mail_editor/message_editor.h
   src/models/account_configuration/account_configuration.cc
   src/models/account_configuration/account_configuration.h
   src/models/account_configuration/account_info.h
