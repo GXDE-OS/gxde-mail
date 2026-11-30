@@ -36,6 +36,7 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QTextDocument>
 #include <QThread>
 #include <QUuid>
@@ -59,21 +60,36 @@ constexpr int kTerminateTimeoutMs = 2000;
 constexpr int kSendTimeoutMs = 10 * 60 * 1000;
 // How long MailSync gets to record that a send was called off.
 constexpr int kCancelTimeoutMs = 3000;
+// Signing in to both servers of a new account.
+constexpr int kTestTimeoutMs = 90 * 1000;
 
 /**
  * @brief Maps an @c ImapSecurity value to the string MailSync expects.
  */
 QString SecurityName(models::ImapSecurity security) {
-  return security == models::ImapSecurity::kSslTls ? QStringLiteral("SSL / TLS")
-                                                   : QStringLiteral("STARTTLS");
+  switch (security) {
+    case models::ImapSecurity::kSslTls:
+      return QStringLiteral("SSL / TLS");
+    case models::ImapSecurity::kStarttls:
+      return QStringLiteral("STARTTLS");
+    default:
+      // MailSync connects in the clear for any other value.
+      return QStringLiteral("none");
+  }
 }
 
 /**
  * @brief Maps an @c SmtpSecurity value to the string MailSync expects.
  */
 QString SecurityName(models::SmtpSecurity security) {
-  return security == models::SmtpSecurity::kSslTls ? QStringLiteral("SSL / TLS")
-                                                   : QStringLiteral("STARTTLS");
+  switch (security) {
+    case models::SmtpSecurity::kSslTls:
+      return QStringLiteral("SSL / TLS");
+    case models::SmtpSecurity::kStarttls:
+      return QStringLiteral("STARTTLS");
+    default:
+      return QStringLiteral("none");
+  }
 }
 
 /**
@@ -213,7 +229,10 @@ QString BuildAccountJson(const models::AccountInfo& account) {
   settings.insert(QStringLiteral("imap_host"), account.imap_addr);
   settings.insert(QStringLiteral("imap_port"), account.imap_port);
   settings.insert(QStringLiteral("imap_username"), account.imap_user_name);
-  settings.insert(QStringLiteral("imap_password"), account.password);
+  // Local accounts may sign in to SMTP with other credentials.
+  settings.insert(QStringLiteral("imap_password"),
+                  account.imap_password.isEmpty() ? account.password
+                                                  : account.imap_password);
   settings.insert(QStringLiteral("imap_security"),
                   SecurityName(account.imap_security));
   settings.insert(QStringLiteral("imap_allow_insecure_ssl"),
@@ -221,11 +240,16 @@ QString BuildAccountJson(const models::AccountInfo& account) {
   settings.insert(QStringLiteral("smtp_host"), account.smtp_addr);
   settings.insert(QStringLiteral("smtp_port"), account.smtp_port);
   settings.insert(QStringLiteral("smtp_username"), account.smtp_user_name);
-  settings.insert(QStringLiteral("smtp_password"), account.password);
+  settings.insert(QStringLiteral("smtp_password"),
+                  account.smtp_password.isEmpty() ? account.password
+                                                  : account.smtp_password);
   settings.insert(QStringLiteral("smtp_security"),
                   SecurityName(account.smtp_security));
   settings.insert(QStringLiteral("smtp_allow_insecure_ssl"),
                   account.smtp_allow_unsafe_ssl);
+  // Checking the settings signs in to SMTP only; the other way sends a test
+  // message.
+  settings.insert(QStringLiteral("smtp_verification"), QStringLiteral("login"));
   settings.insert(QStringLiteral("container_folder"), QString());
   settings.insert(QStringLiteral("create_helper_folders"), false);
   if (account.imap_auth_type == models::AuthType::kOauth2Auth) {
@@ -250,9 +274,9 @@ QString BuildAccountJson(const models::AccountInfo& account) {
 }
 
 /**
- * @brief Creates the per-account MailSync data directory.
+ * @brief The per-account MailSync data directory.
  */
-QString PrepareConfigDir(const models::AccountInfo& account) {
+QString ConfigDirPath(const models::AccountInfo& account) {
   QString base =
       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   if (base.isEmpty()) {
@@ -266,7 +290,14 @@ QString PrepareConfigDir(const models::AccountInfo& account) {
   component.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]")),
                     QStringLiteral("_"));
 
-  const QString path = base + QStringLiteral("/mailsync/") + component;
+  return base + QStringLiteral("/mailsync/") + component;
+}
+
+/**
+ * @brief Creates the per-account MailSync data directory.
+ */
+QString PrepareConfigDir(const models::AccountInfo& account) {
+  const QString path = ConfigDirPath(account);
   if (!QDir().mkpath(path)) {
     return {};
   }
@@ -330,6 +361,15 @@ void CaptureServiceError(const QByteArray& raw_line, QString* service_error) {
   if (!value.isUndefined() && !value.isNull()) {
     *service_error = value.toString();
   }
+}
+
+/**
+ * @brief Tells why a password account has no password.
+ */
+QString MissingPasswordError(const models::AccountInfo& account) {
+  return account.account_provider == models::AccountProvider::kLocal
+             ? MailsyncHandler::tr("the password of this account is not in the keyring")
+             : MailsyncHandler::tr("GOA did not return a password");
 }
 
 /**
@@ -1010,7 +1050,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
   }
   if (!oauth2 && account.password.isEmpty()) {
     if (error != nullptr) {
-      *error = tr("GOA did not return a password");
+      *error = MissingPasswordError(account);
     }
     return {};
   }
@@ -1206,7 +1246,7 @@ MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
   }
   if (!oauth2 && account.password.isEmpty()) {
     if (error != nullptr) {
-      *error = tr("GOA did not return a password");
+      *error = MissingPasswordError(account);
     }
     return {};
   }
@@ -1369,7 +1409,7 @@ bool MailsyncHandler::SendMessageBlocking(const models::AccountInfo& account,
     return fail(tr("no OAuth2 token endpoint was provided"));
   }
   if (!oauth2 && account.password.isEmpty()) {
-    return fail(tr("GOA did not return a password"));
+    return fail(MissingPasswordError(account));
   }
 
   QStringList staged_dirs;
@@ -1595,6 +1635,148 @@ bool MailsyncHandler::SendMessageBlocking(const models::AccountInfo& account,
                       ? tr("mailsync stopped before sending the message")
                       : QStringLiteral("mailsync: %1").arg(service_error));
   }
+}
+
+namespace {
+
+/**
+ * @brief Says what went wrong signing in to a server, from MailCore's error
+ *        name.
+ */
+QString DescribeTestFailure(const QString& service, const QString& error) {
+  const bool smtp = service == QStringLiteral("smtp");
+  if (error == QStringLiteral("ErrorAuthentication") ||
+      error == QStringLiteral("ErrorAuthenticationRequired")) {
+    return smtp ? MailsyncHandler::tr(
+                      "The SMTP server did not accept the user name or "
+                      "password.")
+                : MailsyncHandler::tr(
+                      "The IMAP server did not accept the user name or "
+                      "password.");
+  }
+  if (error == QStringLiteral("ErrorConnection") ||
+      error == QStringLiteral("ErrorNoValidServerFound") ||
+      error == QStringLiteral("ErrorInvalidAccount")) {
+    return smtp ? MailsyncHandler::tr(
+                      "Could not connect to the SMTP server; check its "
+                      "address, port and security.")
+                : MailsyncHandler::tr(
+                      "Could not connect to the IMAP server; check its "
+                      "address, port and security.");
+  }
+  if (error == QStringLiteral("ErrorTLSNotAvailable") ||
+      error == QStringLiteral("ErrorStartTLSNotAvailable")) {
+    return smtp ? MailsyncHandler::tr(
+                      "The SMTP server does not offer this security; try "
+                      "another.")
+                : MailsyncHandler::tr(
+                      "The IMAP server does not offer this security; try "
+                      "another.");
+  }
+  if (error == QStringLiteral("ErrorCertificate")) {
+    return MailsyncHandler::tr(
+        "The server's certificate is not trusted.  Allow untrusted "
+        "certificates only for a server you know.");
+  }
+  if (error == QStringLiteral("ErrorGmailIMAPNotEnabled")) {
+    return MailsyncHandler::tr("IMAP is turned off in the Gmail settings.");
+  }
+  if (error == QStringLiteral("ErrorGmailApplicationSpecificPasswordRequired") ||
+      error == QStringLiteral("ErrorOutlookLoginViaWebBrowser") ||
+      error == QStringLiteral("ErrorNeedsConnectToWebmail")) {
+    return MailsyncHandler::tr(
+        "The provider wants an app password, or a sign-in through its web "
+        "site first.");
+  }
+  if (error == QStringLiteral("ErrorNoImplementedAuthMethods")) {
+    return MailsyncHandler::tr(
+        "The server offers no sign-in method GXDE Mail knows.");
+  }
+  return smtp ? MailsyncHandler::tr("The SMTP server reported %1.").arg(error)
+              : MailsyncHandler::tr("The IMAP server reported %1.").arg(error);
+}
+
+}  // namespace
+
+void MailsyncHandler::RemoveAccountData(const models::AccountInfo& account) {
+  // An empty ID and address would make the path the parent of all accounts.
+  if (account.id.isEmpty() && account.email.isEmpty()) {
+    return;
+  }
+  QDir(ConfigDirPath(account)).removeRecursively();
+}
+
+MailsyncTestResult MailsyncHandler::TestAccountBlocking(
+    const models::AccountInfo& account) {
+  MailsyncTestResult result;
+  const QString binary = FindMailsyncBinary();
+  if (binary.isEmpty()) {
+    result.message =
+        tr("mailsync binary not found; build lib/mailspring_sync or set "
+           "MAILSYNC_BIN");
+    return result;
+  }
+  // MailSync keeps a log and its identity there; none of it is wanted.
+  QTemporaryDir config_dir;
+  if (!config_dir.isValid()) {
+    result.message = tr("could not create the MailSync data directory");
+    return result;
+  }
+
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir.path());
+  environment.insert(QStringLiteral("IDENTITY_SERVER"),
+                     QStringLiteral("http://127.0.0.1:9/unreachable"));
+
+  QProcess test;
+  test.setProcessEnvironment(environment);
+  test.setProcessChannelMode(QProcess::SeparateChannels);
+  test.start(PrepareLaunchableBinary(binary, config_dir.path()),
+             QStringList{QStringLiteral("--mode"), QStringLiteral("test")});
+  if (!test.waitForStarted(kStartTimeoutMs)) {
+    result.message = tr("could not start mailsync: %1").arg(test.errorString());
+    return result;
+  }
+  test.write(BuildAccountJson(account).toUtf8());
+  test.write("\nnull\n");
+  test.closeWriteChannel();
+  // Each server may take its time to answer, or to time out.
+  if (!test.waitForFinished(kTestTimeoutMs)) {
+    test.kill();
+    test.waitForFinished(kTerminateTimeoutMs);
+    result.message = tr("The servers did not answer in time.");
+    return result;
+  }
+
+  // One JSON object, the last line of the output.
+  QJsonObject response;
+  const QList<QByteArray> lines = test.readAllStandardOutput().split('\n');
+  for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
+    const QJsonDocument document = QJsonDocument::fromJson(line->trimmed());
+    if (document.isObject()) {
+      response = document.object();
+      break;
+    }
+  }
+  if (response.isEmpty()) {
+    result.message = tr("mailsync stopped before checking the account");
+    result.log = QString::fromUtf8(test.readAllStandardError());
+    return result;
+  }
+
+  result.log = response.value(QStringLiteral("log")).toString();
+  const QJsonValue error = response.value(QStringLiteral("error"));
+  if (error.isNull() && test.exitCode() == 0) {
+    result.ok = true;
+    return result;
+  }
+  result.service = response.value(QStringLiteral("error_service")).toString();
+  result.error = error.toString();
+  // Errors that are not MailCore's, such as a missing field, say themselves.
+  result.message = result.error.startsWith(QStringLiteral("Error"))
+                       ? DescribeTestFailure(result.service, result.error)
+                       : result.error;
+  return result;
 }
 
 QString MailsyncHandler::BodyAsPlainText(const MailsyncBody& body) {

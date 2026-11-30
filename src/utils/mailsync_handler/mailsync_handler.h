@@ -77,6 +77,19 @@ struct MailsyncOutgoing {
   QStringList attachments;
 };
 
+// What signing in to an account's servers gave.
+struct MailsyncTestResult {
+  bool ok = false;
+  // "imap" or "smtp": the server that failed.
+  QString service;
+  // MailCore's error name, e.g. "ErrorAuthentication".
+  QString error;
+  // Said for the person; see DescribeTestFailure().
+  QString message;
+  // MailSync's log of the conversation with the servers.
+  QString log;
+};
+
 class MailsyncHandler {
   Q_DECLARE_TR_FUNCTIONS(MailsyncHandler)
 
@@ -185,6 +198,15 @@ class MailsyncHandler {
                            const std::atomic_bool* cancel = nullptr);
 
   /**
+   * @brief Signs in to an account's IMAP and SMTP servers, as a check of its
+   *        settings before it is saved; blocks for up to a minute or so.
+   *
+   * MailSync runs on a scratch data directory, so this touches no account's
+   * data.
+   */
+  MailsyncTestResult TestAccountBlocking(const models::AccountInfo& account);
+
+  /**
    * @brief Converts a cached HTML body to plain text for terminal display.
    */
   static QString BodyAsPlainText(const MailsyncBody& body);
@@ -194,6 +216,12 @@ class MailsyncHandler {
    * @return The executable path, or an empty string when it cannot be found.
    */
   static QString FindMailsyncBinary();
+
+  /**
+   * @brief Deletes everything MailSync keeps for an account: its database
+   *        of mail, the cached bodies and attachments, its log.
+   */
+  static void RemoveAccountData(const models::AccountInfo& account);
 };
 
 }  // namespace utils
