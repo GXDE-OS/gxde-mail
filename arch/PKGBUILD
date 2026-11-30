@@ -45,6 +45,15 @@ optdepends=(
 )
 
 build() {
+  # With a space in the path, as in "Mail Client", configure and CMake split
+  # the debug option's -ffile-prefix-map=$srcdir=... in two, and the compilers
+  # fail.  It maps nothing here anyway: the sources are outside $srcdir.
+  if [[ $srcdir == *' '* ]]; then
+    local map="-ffile-prefix-map=$srcdir=${DBGSRCDIR:-/usr/src/debug}/$pkgbase"
+    CFLAGS=${CFLAGS//"$map"/}
+    CXXFLAGS=${CXXFLAGS//"$map"/}
+  fi
+
   cd "$startdir/.."
   lib/make-mailsync "$srcdir/mailsync-build" "$(nproc)"
 
