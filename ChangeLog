@@ -1,5 +1,7 @@
 2026-11-30  CharOfString  <root@charofstring.cc>
 
+	* .github/workflows/openkylin-builder.yml: OKOS amd64 PPA.
+
 	* .github/workflows/openkylin-builder.yml: OK ci pipeline (MANUAL).
 
 	* res/icons/app/icon-512x512.png: Added PNG app icons.
