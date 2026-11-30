@@ -2,6 +2,8 @@
 <RCC version="1.0">
   <!-- Line icons; MailIconProvider tints them. -->
   <qresource prefix="/icons">
+    <!-- The icon of GXDE Mail, also installed in the hicolor theme. -->
+    <file alias="app/icon.svg">icons/app/icon.svg</file>
     <file alias="tabler/account_pop_up_menu_chevron_up.svg">icons/tabler/account_pop_up_menu_chevron_up.svg</file>
     <file alias="tabler/add.svg">icons/tabler/add.svg</file>
     <file alias="tabler/add_link.svg">icons/tabler/add_link.svg</file>

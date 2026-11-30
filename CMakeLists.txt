@@ -174,6 +174,9 @@ install(TARGETS gxde_mail gxde_mail_daemon
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES res/gxde-mail.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES res/icons/app/icon.svg
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+  RENAME gxde-mail.svg)
 # Starts the daemon at login; the setting in the window overrides it with an
 # entry in ~/.config/autostart.
 install(FILES res/gxde-mail-daemon.desktop

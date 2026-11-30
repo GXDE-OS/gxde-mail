@@ -34,6 +34,37 @@
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 #include "src/utils/mail_icon_provider/mail_icon_provider.h"
 
+namespace {
+
+// Below this size, in pixels, the icon of GXDE Mail does not read, and the
+// theme's mail icon stands in for it.
+constexpr int kSmallestOwnIcon = 48;
+
+// The window icon: the theme's mail icon in a title bar or a task bar, the
+// icon of GXDE Mail where it is drawn large.
+QIcon WindowIcon() {
+  // The installed one, which a theme may replace; the built-in one when GXDE
+  // Mail runs uninstalled.
+  const QIcon own = QIcon::fromTheme(
+      QStringLiteral("gxde-mail"), QIcon(QStringLiteral(":/icons/app/icon.svg")));
+  const QIcon small =
+      QIcon::fromTheme(QStringLiteral("internet-mail"),
+                       QIcon::fromTheme(QStringLiteral("mail-client")));
+  if (small.isNull()) {
+    return own;
+  }
+  QIcon icon;
+  for (const int size : {16, 22, 24, 32}) {
+    icon.addPixmap(small.pixmap(QSize(size, size), 1.0));
+  }
+  for (const int size : {kSmallestOwnIcon, 64, 96, 128, 256, 512}) {
+    icon.addPixmap(own.pixmap(QSize(size, size), 1.0));
+  }
+  return icon;
+}
+
+}  // namespace
+
 int main(int argc, char* argv[]) {
   absl::InitializeLog();
   QtWebEngineQuick::initialize();
@@ -58,10 +89,7 @@ int main(int argc, char* argv[]) {
   // ~/.local/share/gxde_mail MailSync cache.
   QGuiApplication::setApplicationDisplayName(
       QCoreApplication::translate("main", "GXDE Mail"));
-  // The theme's mail icon until GXDE Mail has its own.
-  QGuiApplication::setWindowIcon(
-      QIcon::fromTheme(QStringLiteral("internet-mail"),
-                       QIcon::fromTheme(QStringLiteral("mail-client"))));
+  QGuiApplication::setWindowIcon(WindowIcon());
 
   QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
   QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));

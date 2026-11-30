@@ -439,7 +439,7 @@ void SyncDaemon::Notify(const QString& account_id, const QString& message_id,
   hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("gxde-mail"));
   hints.insert(QStringLiteral("category"), QStringLiteral("email.arrived"));
   call << QCoreApplication::translate("main", "GXDE Mail") << uint(0)
-       << QStringLiteral("internet-mail") << summary << body
+       << QStringLiteral("gxde-mail") << summary << body
        << QStringList{QStringLiteral("default"), tr("Open")} << hints
        << int(-1);
   auto* watcher = new QDBusPendingCallWatcher(

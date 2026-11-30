@@ -74,7 +74,7 @@ QString AutostartEntry(bool enabled) {
                       "Name=%1\n"
                       "Comment=%2\n"
                       "Exec=%3\n"
-                      "Icon=internet-mail\n"
+                      "Icon=gxde-mail\n"
                       "Terminal=false\n"
                       "NoDisplay=true\n"
                       "X-GNOME-Autostart-enabled=%4\n")

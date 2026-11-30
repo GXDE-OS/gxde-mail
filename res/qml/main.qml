@@ -112,6 +112,7 @@ GXMainWindow {
     window.hide()
   }
 
+  // Too small for the icon of GXDE Mail to read: the theme's mail icon.
   titlebar.iconName: "internet-mail"
   titlebar.barHeight: MailStyle.titleBarHeight
   titlebar.backgroundTransparent: true
@@ -197,7 +198,8 @@ GXMainWindow {
     }
   }
 
-  aboutDialog.productIconName: "internet-mail"
+  aboutDialog.productIconName: ""
+  aboutDialog.productIconSource: "qrc:/icons/app/icon.svg"
 
   Binding {
     target: MailStyle
