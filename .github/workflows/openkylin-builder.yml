@@ -1,0 +1,128 @@
+name: openKylin 3.0
+run-name: Building ${{ github.repository }} on openKylin 3.0
+
+# Builds the package on openKylin 3.0 (huanghe), in its official image.  Qt 6's
+# QML and WebEngine, and libtidy, are in openKylin's anything3.0 PPA, which
+# openKylin 3.0 has besides its archive.  There is no GXTK7, and GXDE Mail
+# builds its own (cmake/GxdeMailGxtk.cmake).
+
+# Run by hand only: with a tag, it builds and releases that tag; without one, it
+# builds the branch chosen and keeps the packages as artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build and release (none to build the branch only)
+        type: string
+        required: false
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  build:
+    name: openKylin 3.0 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            multiarch: x86_64-linux-gnu
+            runner: ubuntu-24.04
+          - arch: arm64
+            multiarch: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: openkylin/openkylin:3.0
+
+    steps:
+      - name: Add the anything3.0 PPA
+        run: |
+          apt-get update
+          # Its key; the source it adds is openKylin 2.0's.
+          apt-get install -y ca-certificates openkylin-archive-anything
+          rm -f /etc/apt/sources.list.d/openkylin-anything.list
+          cat > /etc/apt/sources.list.d/openkylin-anything3.0.sources <<'EOF'
+          Types: deb
+          URIs: http://ppa.build.openkylin.top/kylinsoft/anything3.0/openkylin/
+          Suites: huanghe
+          Components: main
+          Signed-By: /usr/share/keyrings/openkylin-archive-anything-keyring.gpg
+          EOF
+          apt-get update
+          apt-get full-upgrade -y
+          # Before the checkout, which is then a git repository.
+          apt-get install -y build-essential dpkg-dev git
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          path: gxde-mail
+
+      - name: Install build dependencies
+        working-directory: gxde-mail
+        run: apt-get build-dep -y ./
+
+      - name: Build
+        run: |
+          cd gxde-mail
+          DEB_BUILD_OPTIONS=parallel=$(nproc) dpkg-buildpackage -b -us -uc
+          cd ..
+          mkdir -p debs
+          cp *.deb debs/
+          # Apart from the other builds' packages in the same release.
+          for deb in debs/*.deb; do
+            mv "$deb" "${deb%.deb}_openkylin3.deb"
+          done
+          ls -l debs
+
+      - name: Check the package
+        run: |
+          deb=$(ls debs/gxde-mail_*.deb)
+          dpkg-deb -I "$deb"
+          paths=$(dpkg-deb -c "$deb" | awk '{ print $6 }')
+          # GXTK7, built here as openKylin has none, and MailSync.
+          for path in \
+              ./usr/bin/gxde-mail \
+              ./usr/bin/gxde-mail-daemon \
+              ./usr/libexec/gxde-mail/mailspring_sync/mailsync \
+              ./usr/lib/${{ matrix.multiarch }}/gxde-mail/qml/QtQuick/Controls/Gxde/qmldir \
+              ./usr/share/applications/gxde-mail.desktop \
+              ./usr/share/icons/hicolor/scalable/apps/gxde-mail.svg; do
+            if ! grep -qxF "$path" <<< "$paths"; then
+              echo "::error::$path is missing from $deb"
+              exit 1
+            fi
+          done
+        shell: bash
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: gxde-mail-openkylin3-${{ matrix.arch }}
+          path: debs/*.deb
+
+  release:
+    name: Release
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gxde-mail-openkylin3-*
+          merge-multiple: true
+          path: debs
+
+      # Into the tag's release, beside the other builds; without the debug
+      # symbols, as they do.
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: debs/gxde-mail_*_openkylin3.deb
+          token: ${{ secrets.RELEASE_TOCKEN_GITHUB || github.token }}
