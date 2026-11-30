@@ -37,12 +37,15 @@ enum class AccountProvider {
 
 enum class ImapSecurity {
   kSslTls = 0,
-  kStarttls = 1
+  kStarttls = 1,
+  // Unencrypted, for servers on the local network.
+  kNone = 2
 };
 
 enum class SmtpSecurity {
   kSslTls = 0,
-  kStarttls = 1
+  kStarttls = 1,
+  kNone = 2
 };
 
 enum class AuthType {
