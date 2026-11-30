@@ -135,6 +135,12 @@ class MessageEditor : public QObject {
    */
   Q_INVOKABLE void setSignature(const QString& html);
 
+  /**
+   * @brief Puts the plain text @p text at the start of the message, before
+   *        the signature, e.g. the body a mailto: link gives.
+   */
+  Q_INVOKABLE void insertPlainText(const QString& text);
+
   Q_INVOKABLE QString html() const;
   Q_INVOKABLE QString plainText() const;
 

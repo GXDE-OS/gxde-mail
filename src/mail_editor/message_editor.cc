@@ -495,6 +495,18 @@ void MessageEditor::setSignature(const QString& html) {
   emit hasTextChanged();
 }
 
+void MessageEditor::insertPlainText(const QString& text) {
+  QTextDocument* doc = document();
+  if (doc == nullptr || text.isEmpty()) {
+    return;
+  }
+  QTextCursor cursor(doc);
+  cursor.movePosition(QTextCursor::Start);
+  // Line breaks become paragraphs, as typed ones do.
+  cursor.insertText(text, QTextCharFormat());
+  emit hasTextChanged();
+}
+
 QString MessageEditor::html() const {
   QTextDocument* doc = document();
   if (doc == nullptr) {
