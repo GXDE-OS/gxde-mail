@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+DPKG_EXPORT_BUILDFLAGS = 1
+include /usr/share/dpkg/buildflags.mk
+
+MAILSYNC_BUILD = $(CURDIR)/debian/mailsync-build
+JOBS = $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),1)
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+	  "-DGXDE_MAIL_MAILSYNC=$(MAILSYNC_BUILD)/mailsync/mailsync"
+
+# MailSync is built first, from lib/mailspring_sync; GXDE Mail installs it to
+# /usr/libexec/gxde-mail/mailspring_sync.
+override_dh_auto_build:
+	debian/make-mailsync "$(MAILSYNC_BUILD)" $(JOBS)
+	dh_auto_build
+
+# The license of GXDE Mail is in debian/copyright.
+override_dh_auto_install:
+	dh_auto_install
+	rm -f debian/gxde-mail/usr/share/doc/gxde-mail/COPYING
+
+override_dh_auto_clean:
+	dh_auto_clean
+	rm -rf "$(MAILSYNC_BUILD)"

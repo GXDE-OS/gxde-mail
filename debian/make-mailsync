@@ -1,0 +1,54 @@
+#!/bin/sh
+# Builds mailsync from lib/mailspring_sync, following lib/README.md, without
+# writing into the source tree.
+#
+#   debian/make-mailsync <build directory> [jobs]
+#
+# Run from the top of the source tree. The program ends up at
+# <build directory>/mailsync/mailsync.
+set -eu
+
+SRC=$(pwd)/lib/mailspring_sync
+BUILD=$(realpath -m "$1")
+JOBS=${2:-1}
+
+# libetpan's build breaks on a path with spaces, so it and the libraries it
+# installs live in a directory of their own until mailsync is linked.
+WORK=$(mktemp -d /tmp/gxde-mail-mailsync.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+DEPS=$WORK/deps
+
+mkdir -p "$DEPS/include/ctemplate" "$DEPS/lib"
+
+# MailCore and mailsync find the libraries below through these, which GCC
+# reads; the CMake files of both set their own flags.
+export CPATH="$DEPS/include:$BUILD/mailcore2/src/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$DEPS/lib:$BUILD/mailcore2/src${LIBRARY_PATH:+:$LIBRARY_PATH}"
+
+# libetpan, built from a copy: its build writes into its tree.
+cp -a "$SRC/Vendor/libetpan" "$WORK/libetpan"
+(
+  cd "$WORK/libetpan"
+  # --disable-db: with libdb-dev installed, the cache code would need -ldb.
+  ./autogen.sh --disable-db --disable-shared --enable-static --prefix="$DEPS"
+  make -j"$JOBS"
+  make install
+)
+
+# MailCore's CMake requires ctemplate, which the vendored source no longer
+# uses: an empty one does.
+: > "$DEPS/include/ctemplate/template.h"
+rm -f "$DEPS/lib/libctemplate.a"
+ar rcs "$DEPS/lib/libctemplate.a"
+
+cmake -S "$SRC/Vendor/mailcore2" -B "$BUILD/mailcore2" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INCLUDE_PATH="$DEPS/include" \
+  -DCMAKE_LIBRARY_PATH="$DEPS/lib"
+cmake --build "$BUILD/mailcore2" --target MailCore -j"$JOBS"
+
+cmake -S "$SRC" -B "$BUILD/mailsync" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INCLUDE_PATH="$DEPS/include" \
+  -DCMAKE_LIBRARY_PATH="$DEPS/lib"
+cmake --build "$BUILD/mailsync" --target mailsync -j"$JOBS"

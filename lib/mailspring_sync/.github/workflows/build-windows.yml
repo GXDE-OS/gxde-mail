@@ -1,0 +1,365 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+env:
+  VCPKG_DEFAULT_TRIPLET: x86-windows
+  VCPKG_DEFAULT_HOST_TRIPLET: x86-windows
+  # Overlay ports: cyrus-sasl without krb5 (krb5 doesn't support x86-windows), and lmdb
+  # fetched from GitHub rather than git.openldap.org, which rate-limits CI downloads.
+  VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: '84bab45d415d22042bd0b9081aea57f362da3f35'
+          # Don't run vcpkg install here - let MSBuild handle it with manifest mode
+          runVcpkgInstall: false
+          # Disable deprecated x-gha binary caching (was removed from vcpkg)
+          doNotCache: true
+
+      - name: Enable vcpkg MSBuild integration
+        run: vcpkg integrate install
+
+      # Cache vcpkg's binary packages (one zip per package, named by its ABI hash), not
+      # vcpkg_installed: vcpkg discards a restored vcpkg_installed wholesale once any ABI input
+      # changes, such as the compiler or CMake in a runner image update, and actions/cache
+      # never replaces an existing key. The key is saved again whenever the set of zips changes.
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-bin-x86-windows-${{ github.run_id }}
+          restore-keys: vcpkg-bin-x86-windows-
+
+      - name: Set commit hash
+        shell: pwsh
+        run: |
+          $commit = $env:GITHUB_SHA.Substring(0,8)
+          echo "COMMIT=$commit" >> $env:GITHUB_ENV
+
+      - name: Create app directory
+        shell: pwsh
+        run: mkdir ..\app
+
+      - name: Install VC2010 as we need msvcr100.dll
+        shell: cmd
+        run: choco install -y vcredist2010
+
+      - name: Build with MSBuild
+        shell: cmd
+        env:
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}\vcpkg-binary-cache,readwrite'
+        run: |
+          if not exist vcpkg-binary-cache mkdir vcpkg-binary-cache
+          cd Windows
+          REM VcpkgEnableManifest=true tells MSBuild to install packages from vcpkg.json to vcpkg_installed/
+          msbuild.exe mailsync.sln /property:Configuration=Release;Platform=Win32 /p:VcpkgEnableManifest=true
+
+      # Drop zips for ABIs this build no longer uses, so the cache doesn't grow with every
+      # runner image update. A package's ABI hash is the SHA-256 of its vcpkg_abi_info.txt;
+      # if any installed package's zip isn't found that way, nothing is deleted.
+      - name: Prune vcpkg binary cache
+        shell: pwsh
+        run: |
+          $abis = @(Get-ChildItem vcpkg_installed -Recurse -Filter vcpkg_abi_info.txt |
+            ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash })
+          $zips = @(Get-ChildItem vcpkg-binary-cache -Recurse -Filter *.zip)
+          $used = @($zips | Where-Object { $abis -contains $_.BaseName })
+          if ($abis.Count -eq 0 -or $used.Count -ne $abis.Count) {
+            Write-Host "Not pruning: found $($used.Count) of $($abis.Count) installed packages in the binary cache"
+            exit 0
+          }
+          $stale = @($zips | Where-Object { $abis -notcontains $_.BaseName })
+          $stale | Remove-Item
+          Write-Host "Kept $($used.Count) packages, removed $($stale.Count) superseded"
+
+      - name: Compute vcpkg binary cache key
+        id: vcpkg-cache-key
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $names = @(Get-ChildItem vcpkg-binary-cache -Recurse -Filter *.zip | ForEach-Object Name | Sort-Object)
+          if ($names.Count -eq 0) { exit 0 }
+          $bytes = [Text.Encoding]::UTF8.GetBytes($names -join "`n")
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 16).ToLower()
+          "key=vcpkg-bin-x86-windows-$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Save vcpkg binary cache
+        if: ${{ !cancelled() && steps.vcpkg-cache-key.outputs.key != '' && steps.vcpkg-cache-key.outputs.key != steps.vcpkg-cache.outputs.cache-matched-key }}
+        uses: actions/cache/save@v6
+        with:
+          path: vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache-key.outputs.key }}
+
+      - name: Copy build artifacts and dependencies
+        shell: pwsh
+        run: |
+          if (!(Test-Path "..\app\dist")) { New-Item -ItemType Directory -Path "..\app\dist" }
+
+          # Show what vcpkg auto-deployed to the build output
+          Write-Host "=== DLLs in Windows\Release (vcpkg should have auto-deployed these) ==="
+          Get-ChildItem ".\Windows\Release\*.dll" -ErrorAction SilentlyContinue | Select-Object Name | Sort-Object Name
+
+          # Copy build output (includes vcpkg DLLs via VcpkgAppLocalDeploy)
+          Copy-Item ".\Windows\Release\*" -Destination "..\app\dist" -Recurse -Force
+
+          # Verify libsasl.dll was deployed by vcpkg
+          if (!(Test-Path "..\app\dist\libsasl.dll")) {
+            Write-Host "ERROR: libsasl.dll not found - vcpkg cyrus-sasl build failed!"
+            exit 1
+          }
+
+          # Copy SASL plugin DLLs (PLAIN, LOGIN, etc.) for SMTP authentication
+          # vcpkg MSBuild manifest mode uses nested triplet: x86-windows\x86-windows\bin\sasl2
+          $saslPluginSrc = ".\vcpkg_installed\x86-windows\x86-windows\bin\sasl2"
+          if (Test-Path $saslPluginSrc) {
+            Copy-Item "$saslPluginSrc\sasl*.dll" -Destination "..\app\dist" -Force -ErrorAction SilentlyContinue
+            $copied = Get-ChildItem "..\app\dist\sasl*.dll" -ErrorAction SilentlyContinue
+            Write-Host "Copied $($copied.Count) SASL plugins: $($copied.Name -join ', ')"
+          } else {
+            Write-Host "WARNING: SASL plugins not found at $saslPluginSrc"
+            Write-Host "SMTP authentication may fail with error 296 (SASL_NOMECH)"
+          }
+
+          # Copy MSVC runtime DLLs (older versions needed for some dependencies)
+          Copy-Item "C:\Windows\SysWOW64\msvcr100.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "C:\Windows\SysWOW64\msvcr120.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "C:\Windows\SysWOW64\msvcp100.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "C:\Windows\SysWOW64\msvcp120.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "C:\Windows\SysWOW64\msvcp140.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "C:\Windows\SysWOW64\vcruntime140.dll" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+
+          # Copy UCRT DLLs (for Windows 7/8 compatibility)
+          $ucrtPath = "C:\Program Files (x86)\Windows Kits\10\Redist\ucrt\DLLs\x86"
+          if (Test-Path $ucrtPath) {
+            Copy-Item "$ucrtPath\*" "..\app\dist\" -Force -ErrorAction SilentlyContinue
+          }
+
+          # Verify vcpkg auto-deployed the DLLs - fail if not
+          $testDll = "..\app\dist\icuuc78.dll"
+          if (!(Test-Path $testDll)) {
+            Write-Host "ERROR: vcpkg did not auto-deploy DLLs to build output!"
+            Write-Host "Expected to find: $testDll"
+            Write-Host "Contents of Windows\Release:"
+            Get-ChildItem ".\Windows\Release\*" -ErrorAction SilentlyContinue | Select-Object Name
+            exit 1
+          }
+
+          # vcpkg's zlib provides zlib1.dll but the import library causes dependents to look for zlib.dll
+          # This is a known vcpkg issue - copy zlib1.dll to zlib.dll as a workaround
+          if (Test-Path "..\app\dist\zlib1.dll") {
+            Copy-Item "..\app\dist\zlib1.dll" "..\app\dist\zlib.dll" -Force
+            Write-Host "Copied zlib1.dll to zlib.dll (vcpkg naming workaround)"
+          }
+
+      - name: List build artifacts
+        shell: pwsh
+        run: |
+          Write-Host "=== Build output (app\dist) ==="
+          Get-ChildItem "..\app\dist\*.dll" | Select-Object Name | Sort-Object Name
+
+          Write-Host ""
+          Write-Host "=== Checking for expected DLLs ==="
+          $expectedDlls = @(
+            "libcrypto-3.dll",
+            "libssl-3.dll",
+            "libcurl.dll",
+            "libxml2.dll",
+            "zlib1.dll",
+            "zlib.dll",
+            "tidy.dll",
+            "libctemplate.dll",
+            "pthreadVC3.dll",
+            "mailcore2.dll",
+            "libetpan.dll",
+            "libsasl.dll",
+            "iconv-2.dll"
+          )
+          foreach ($dll in $expectedDlls) {
+            $path = "..\app\dist\$dll"
+            if (Test-Path $path) {
+              Write-Host "OK: $dll"
+            } else {
+              Write-Host "MISSING: $dll"
+            }
+          }
+
+          Write-Host ""
+          Write-Host "=== Full listing ==="
+          (Get-ChildItem -Force -Path ..\app).FullName
+          (Get-ChildItem -Force -Path ..\app\dist).FullName
+
+      - name: Create archive
+        shell: cmd
+        run: |
+          cd Windows
+          REM SASL plugin DLLs (saslPLAIN.dll, etc.) are now in dist alongside other DLLs
+          7z -ttar a dummy ..\..\app\dist\*.dll ..\..\app\dist\*.pdb ..\..\app\dist\mailsync.exe ..\..\app\dist\icu-tzdata -so | 7z -si -tgzip a .\mailsync.tar.gz
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-ia32-mailsync
+          path: Windows/mailsync.tar.gz
+
+      - name: Deploy to S3
+        if: github.ref == 'refs/heads/master'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        shell: pwsh
+        run: |
+          # Upload to S3
+          $archivePath = "Windows/mailsync.tar.gz"
+          $s3Key = "mailsync/$env:COMMIT/win-ia32/mailsync.tar.gz"
+
+          aws s3 cp $archivePath s3://mailspring-builds/$s3Key --acl public-read
+
+  # Run install-check in a separate job to verify SSL/TLS connectivity.
+  # This validates that curl, OpenSSL, and mailcore2 are all working correctly.
+  # Separated from build so that caching works even if validation fails.
+  test-windows:
+    needs: build-windows
+    runs-on: windows-2022
+
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: win-ia32-mailsync
+
+      - name: Extract archive
+        shell: pwsh
+        run: |
+          # Create a directory with 'mailspring' in the path (required by branding check in main.cpp)
+          $testDir = "$env:TEMP\mailspring"
+          New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+
+          # Extract the archive
+          tar -xzf mailsync.tar.gz -C $testDir
+
+          # List extracted files
+          Write-Host "=== Extracted files ==="
+          Get-ChildItem $testDir | Select-Object Name
+
+      - name: Run install-check
+        shell: pwsh
+        run: |
+          Write-Host "=== Running mailsync install-check on Windows ==="
+
+          $testDir = "$env:TEMP\mailspring"
+
+          # Set environment variables for install-check
+          # Note: SASL plugin path is configured in libetpan at runtime
+          $env:CONFIG_DIR_PATH = $env:TEMP
+          $env:IDENTITY_SERVER = "https://id.getmailspring.com"
+
+          Write-Host "Running mailsync --mode install-check..."
+          $process = Start-Process -FilePath "$testDir\mailsync.exe" `
+            -ArgumentList "--mode", "install-check" `
+            -PassThru -Wait -NoNewWindow `
+            -RedirectStandardOutput "$env:TEMP\output.txt" `
+            -RedirectStandardError "$env:TEMP\error.txt"
+
+          $exitCode = $process.ExitCode
+
+          Write-Host "Output:"
+          if (Test-Path "$env:TEMP\output.txt") { Get-Content "$env:TEMP\output.txt" }
+          if (Test-Path "$env:TEMP\error.txt") {
+            $errorContent = Get-Content "$env:TEMP\error.txt" -ErrorAction SilentlyContinue
+            if ($errorContent) {
+              Write-Host "Stderr:"
+              Write-Host $errorContent
+            }
+          }
+
+          # Check for failure indicators in output
+          $output = ""
+          if (Test-Path "$env:TEMP\output.txt") {
+            $output = Get-Content "$env:TEMP\output.txt" -Raw
+          }
+
+          if ($output -match "One or more checks failed") {
+            Write-Host "X mailsync install-check failed on Windows"
+            exit 1
+          } elseif ($exitCode -ne 0) {
+            Write-Host "X mailsync install-check failed with exit code $exitCode"
+            exit 1
+          } else {
+            Write-Host "OK mailsync install-check passed on Windows"
+          }
+
+  # Drives the built mailsync.exe over IMAP and SMTP with TLS against a local CA, to show
+  # certificate validation defers to the Windows trust stores: a root in Root is trusted, an
+  # intermediate in Disallowed is not, and the hostname must match.
+  certificates-windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: test/certificates
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: win-ia32-mailsync
+          path: ${{ runner.temp }}/mailsync
+
+      - name: Extract mailsync
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/mailsync
+        run: tar -xzf mailsync.tar.gz
+
+      - name: Local CA, trusted and then distrusted
+        shell: bash
+        env:
+          # Otherwise Git Bash rewrites openssl's -subj "/CN=..." into a Windows path.
+          MSYS_NO_PATHCONV: 1
+        run: |
+          set -e
+          ./make_local_ca.sh localca
+          e2e() { python mailsync_cert_e2e.py --mailsync "$RUNNER_TEMP/mailsync/mailsync.exe" --ca-dir localca "$@"; }
+
+          e2e --host 127.0.0.1 --expect reject                    # root not trusted
+          e2e --host 127.0.0.1 --expect accept --accept leaf       # ...but the user accepted it
+          e2e --host 127.0.0.1 --expect reject --accept other      # the server's certificate changed
+          certutil -addstore Root localca/root.crt > /dev/null
+          e2e --host 127.0.0.1 --expect accept                     # IMAP and SMTP both over TLS
+          e2e --host 127.0.0.1 --expect accept --tls smtp          # SMTP's own check, IMAP in plaintext
+          e2e --host localhost --expect reject                     # name not in the certificate
+          e2e --host localhost --expect reject --tls smtp
+          e2e --host localhost --expect accept --accept leaf       # wrong name, but the user accepted it
+          e2e --host localhost --expect reject --allow-insecure    # "allow insecure SSL" doesn't bypass validation
+          e2e --host 127.0.0.1 --expect accept --allow-insecure    # ...and doesn't break a valid certificate
+          certutil -addstore Disallowed localca/int.crt > /dev/null
+          e2e --host 127.0.0.1 --expect reject                     # explicit distrust
+          e2e --host 127.0.0.1 --expect reject --tls smtp
+          certutil -delstore Disallowed "Mailspring Test Intermediate" > /dev/null
+          e2e --host 127.0.0.1 --expect accept
+          certutil -delstore Root "Mailspring Test Root" > /dev/null
