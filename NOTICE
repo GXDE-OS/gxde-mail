@@ -90,8 +90,34 @@ ctemplate, libuuid, ICU, OpenSSL, libcurl, Cyrus SASL and c-ares. Whoever ships
 a mailsync binary with them linked in must include their licenses too.
 
 
+Built with GXDE Mail where the system has no GXTK7
+-------------------------------------------------
+
+Where the system has no GXTK7 (QtQuick.Controls.Gxde), the build downloads it
+and, when the system lacks it too, gxde-bernese, at the commits set in
+cmake/GxdeMailGxtk.cmake, and installs them in lib/gxde-mail/qml. Their
+licenses are then installed in LICENSES too.
+
+GXTK7
+  Source:  https://github.com/GXDE-OS/GXTK7
+  License: GPL-3.0-or-later, Copyright 2026 CharOfString; assets from Deepin
+  Text:    LICENSES/gxtk7.txt
+
+QWindowKit (vendored in GXTK7, linked statically into it)
+  Source:  https://github.com/stdware/qwindowkit
+  License: Apache-2.0
+  Text:    LICENSES/qwindowkit.txt
+
+gxde-bernese
+  Source:  https://github.com/GXDE-OS/gxde-bernese
+  License: GPL-3.0-or-later, Copyright 2026 CharOfString, 2016-2018 Deepin
+           Technology Co., Ltd.
+  Text:    LICENSES/gxde-bernese.txt
+
+
 Used at run time
 ----------------
 
-GXDE Mail links dynamically to Qt 6 (LGPL-3.0), GXTK, GLib, libsecret and the
-GNOME Online Accounts libraries, which are installed separately.
+GXDE Mail links dynamically to Qt 6 (LGPL-3.0), GLib, libsecret and the GNOME
+Online Accounts libraries, and uses the system's GXTK7 where it has one; these
+are installed separately.

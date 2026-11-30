@@ -1,6 +1,12 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: GXDE Mail
 Upstream-Contact: CharOfString <root@charofstring.cc>
+Comment: Where the build system has no GXTK7 (qml6-module-qtquick-controls-gxde),
+ the build downloads GXTK7 (https://github.com/GXDE-OS/GXTK7, GPL-3+, with
+ QWindowKit, Apache-2.0) and gxde-bernese
+ (https://github.com/GXDE-OS/gxde-bernese, GPL-3+), and the package then holds
+ them in /usr/lib/<triplet>/gxde-mail/qml. Their license texts are installed
+ in /usr/share/doc/gxde-mail/LICENSES.
 
 Files: *
 Copyright: 2026 CharOfString <root@charofstring.cc>

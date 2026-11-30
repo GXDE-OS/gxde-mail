@@ -3,6 +3,7 @@
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 DPKG_EXPORT_BUILDFLAGS = 1
 include /usr/share/dpkg/buildflags.mk
+include /usr/share/dpkg/architecture.mk
 
 MAILSYNC_BUILD = $(CURDIR)/debian/mailsync-build
 JOBS = $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),1)
@@ -24,6 +25,23 @@ override_dh_auto_build:
 override_dh_auto_install:
 	dh_auto_install
 	rm -f debian/gxde-mail/usr/share/doc/gxde-mail/COPYING
+
+# GXTK7, when the build had to build it, is in gxde-mail's own directory: the
+# package depends on the system's only when it was built against that.
+GXTK_DIR = debian/gxde-mail/usr/lib/$(DEB_HOST_MULTIARCH)/gxde-mail/qml/QtQuick/Controls/Gxde
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l"$(CURDIR)/$(GXTK_DIR)"
+
+override_dh_makeshlibs:
+	dh_makeshlibs -X/usr/lib/$(DEB_HOST_MULTIARCH)/gxde-mail/
+
+override_dh_gencontrol:
+	if [ -d "$(GXTK_DIR)" ]; then \
+	  dh_gencontrol; \
+	else \
+	  dh_gencontrol -- "-Vgxtk:Depends=qml6-module-qtquick-controls-gxde (>= 0.1.4)"; \
+	fi
 
 override_dh_auto_clean:
 	dh_auto_clean

@@ -75,6 +75,10 @@ int main(int argc, char* argv[]) {
   gxde::mail::controllers::SignatureManager signatures;
 
   QQmlApplicationEngine engine;
+#ifdef GXDE_MAIL_QML_DIR
+  // GXTK7, built with GXDE Mail where the system has none.
+  engine.addImportPath(QStringLiteral(GXDE_MAIL_QML_DIR));
+#endif
   // The engine owns it.
   engine.addImageProvider(QStringLiteral("mailicon"),
                           new gxde::mail::utils::MailIconProvider());

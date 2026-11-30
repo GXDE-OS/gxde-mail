@@ -189,6 +189,12 @@ set(GXDE_MAIL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/gxde-mail)
 install(FILES COPYING NOTICE DESTINATION ${GXDE_MAIL_DOCDIR})
 install(DIRECTORY LICENSES DESTINATION ${GXDE_MAIL_DOCDIR})
 
+include(cmake/GxdeMailGxtk.cmake)
+if(GXDE_MAIL_GXTK_BUNDLED)
+  target_compile_definitions(gxde_mail PRIVATE
+    GXDE_MAIL_QML_DIR="${CMAKE_INSTALL_PREFIX}/${GXDE_MAIL_QML_DIR}")
+endif()
+
 # A MailSync built apart (lib/make-mailsync, or lib/README.md): installed
 # with the time zone files it reads from beside it.
 set(GXDE_MAIL_MAILSYNC "" CACHE FILEPATH "MailSync program to install")

@@ -51,7 +51,8 @@ build() {
   cmake -B "$srcdir/build" -S . \
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
-    -DGXDE_MAIL_MAILSYNC="$srcdir/mailsync-build/mailsync/mailsync"
+    -DGXDE_MAIL_MAILSYNC="$srcdir/mailsync-build/mailsync/mailsync" \
+    -DGXDE_MAIL_GXTK=SYSTEM
   cmake --build "$srcdir/build"
 }
 
