@@ -30,6 +30,8 @@
 #include "SyncException.hpp"
 #include "NetworkRequestUtils.hpp"
 #include "XOAuth2TokenManager.hpp"
+#include "GraphMailWorker.hpp"
+#include "JSONUtils.hpp"
 #include "strlib.h"
 
 #include <sstream>
@@ -913,7 +915,10 @@ void TaskProcessor::performRemote(Task * task) {
         if (task->shouldCancel()) {
             task->setStatus("cancelled");
         } else {
-            if (cname == "ChangeUnreadTask") {
+            if (account->syncsMailViaGraph() && performRemoteMailViaGraph(task, cname)) {
+                // done
+
+            } else if (cname == "ChangeUnreadTask") {
                 performRemoteChangeOnMessages(task, false, _applyUnreadInIMAPFolder);
                 
             } else if (cname == "ChangeStarredTask") {
@@ -2219,6 +2224,239 @@ void TaskProcessor::performRemoteDestroyCategory(Task * task) {
 // Deletes copies from Sent on the server and drops their placements, so they leave the
 // client now rather than on the folder's next deep scan. A copy the server kept keeps its
 // placement: on a CONDSTORE server nothing would report it again until the 24h gap scan.
+#pragma mark Graph mail
+
+static json _graphMailRequest(const string & method, const string & relativeURL, const json & body = nullptr) {
+    json request = {{"method", method}, {"url", relativeURL}, {"headers", {{"Prefer", "IdType=\"ImmutableId\""}}}};
+    if (!body.is_null()) {
+        request["body"] = body;
+        request["headers"]["Content-Type"] = "application/json";
+    }
+    return request;
+}
+
+// Changes each copy's flags in one PATCH per copy. A copy Graph no longer has is left to the
+// folder's next delta, which reports it removed.
+static void _graphMailPatchCopies(shared_ptr<Account> account, MailStore * store, Folder & source, vector<TaskPlacement *> & items, const json & patch) {
+    vector<json> requests;
+    for (auto item : items) {
+        string graphId = GraphMailIdForPlacement(store, source.id(), item->placement.remoteUID);
+        if (!graphId.empty()) {
+            requests.push_back(_graphMailRequest("PATCH", "/me/messages/" + URLEscape(graphId), patch));
+        }
+    }
+    auto answers = PerformGraphBatch(requests, [&] { return GraphMailAccessToken(account); });
+    for (auto & answer : answers) {
+        if (!answer.ok() && answer.status != 404) {
+            ThrowForGraphResponse("/me/messages (" + source.path() + ")", answer);
+        }
+    }
+}
+
+// Moves the copies out of `source`, recording each moved copy's new UID on its item. The
+// immutable id survives the move, so the destination's delta finds the copy at that UID.
+static void _graphMailMoveCopies(shared_ptr<Account> account, MailStore * store, Folder & source, vector<TaskPlacement *> & items) {
+    vector<json> requests;
+    vector<TaskPlacement *> sent;
+    vector<shared_ptr<Folder>> destinations;
+    for (auto item : items) {
+        string graphId = GraphMailIdForPlacement(store, source.id(), item->placement.remoteUID);
+        auto dest = store->folderById(account->id(), item->destFolderId);
+        if (graphId.empty() || dest == nullptr) {
+            spdlog::get("logger")->warn("-- Message {} in {} has no Graph copy to move", item->message->id(), source.path());
+            continue;
+        }
+        string destGraphId = GraphMailFolderId(*dest);
+        if (destGraphId.empty()) {
+            throw SyncException("graph-move", "The folder " + dest->path() + " is not synced yet.", false);
+        }
+        requests.push_back(_graphMailRequest("POST", "/me/messages/" + URLEscape(graphId) + "/move", {{"destinationId", destGraphId}}));
+        sent.push_back(item);
+        destinations.push_back(dest);
+    }
+    auto answers = PerformGraphBatch(requests, [&] { return GraphMailAccessToken(account); });
+    const GraphResponse * failure = nullptr;
+    for (size_t i = 0; i < answers.size(); i++) {
+        if (!answers[i].ok()) {
+            if (answers[i].status != 404 && failure == nullptr) {
+                failure = &answers[i];
+            }
+            continue;
+        }
+        string movedId = JSONString(answers[i].body, "id");
+        if (movedId.empty()) {
+            continue;
+        }
+        uint32_t oldUID = sent[i]->placement.remoteUID;
+        sent[i]->movedUID = GraphMailUIDForGraphId(store, *destinations[i], movedId);
+        sent[i]->moved = true;
+        GraphMailForgetPlacements(store, source.id(), {oldUID});
+    }
+    if (failure != nullptr) {
+        ThrowForGraphResponse("/me/messages/move (" + source.path() + ")", *failure);
+    }
+}
+
+static void _graphMailDeleteCopies(shared_ptr<Account> account, MailStore * store, Message & msg) {
+    vector<json> requests;
+    for (auto & p : store->placementsForMessage(msg.id())) {
+        string graphId = p.remoteUID > 0 ? GraphMailIdForPlacement(store, p.folderId, p.remoteUID) : "";
+        if (!graphId.empty()) {
+            requests.push_back(_graphMailRequest("DELETE", "/me/messages/" + URLEscape(graphId)));
+        }
+    }
+    auto answers = PerformGraphBatch(requests, [&] { return GraphMailAccessToken(account); });
+    for (auto & answer : answers) {
+        if (!answer.ok() && answer.status != 404) {
+            spdlog::get("logger")->warn("-X Could not delete a copy of {}: {}", msg.id(), GraphErrorDescription(answer));
+        }
+    }
+}
+
+// The local folder at `path`, which holds its Graph id.
+static shared_ptr<Folder> _graphMailFolderAtPath(MailStore * store, const string & accountId, const string & path) {
+    return store->find<Folder>(Query().equal("accountId", accountId).equal("id", MailUtils::idForFolder(accountId, path)));
+}
+
+bool TaskProcessor::performRemoteMailViaGraph(Task * task, const string & cname) {
+    auto graphAccount = account;
+    if (cname == "ChangeUnreadTask") {
+        performRemoteChangeOnMessages(task, false, [graphAccount](IMAPSession *, MailStore * store, string, Folder & source, vector<TaskPlacement *> & items, json & data) {
+            _graphMailPatchCopies(graphAccount, store, source, items, {{"isRead", !data["unread"].get<bool>()}});
+        });
+    } else if (cname == "ChangeStarredTask") {
+        performRemoteChangeOnMessages(task, false, [graphAccount](IMAPSession *, MailStore * store, string, Folder & source, vector<TaskPlacement *> & items, json & data) {
+            string status = data["starred"].get<bool>() ? "flagged" : "notFlagged";
+            _graphMailPatchCopies(graphAccount, store, source, items, {{"flag", {{"flagStatus", status}}}});
+        });
+    } else if (cname == "ChangeFolderTask") {
+        performRemoteChangeOnMessages(task, true, [graphAccount](IMAPSession *, MailStore * store, string, Folder & source, vector<TaskPlacement *> & items, json &) {
+            _graphMailMoveCopies(graphAccount, store, source, items);
+        });
+    } else if (cname == "ChangeLabelsTask") {
+        // Outlook has folders and no labels.
+        throw SyncException("unsupported", "This account has no labels.", false);
+    } else if (cname == "DestroyDraftTask") {
+        vector<string> stubIds = task->data()["stubIds"];
+        for (auto & stub : store->findLargeSet<Message>("id", stubIds)) {
+            logger->info("-- Deleting remote draft {}", stub->id());
+            _graphMailDeleteCopies(account, store, *stub);
+            store->remove(stub.get());
+        }
+    } else if (cname == "SyncbackCategoryTask") {
+        performRemoteSyncbackCategoryViaGraph(task);
+    } else if (cname == "DestroyCategoryTask") {
+        performRemoteDestroyCategoryViaGraph(task);
+    } else if (cname == "ExpungeAllInFolderTask" || cname == "GetMessageRFC2822Task" || cname == "GetManyRFC2822Task") {
+        throw SyncException("unsupported", cname + " is not available through Microsoft Graph.", false);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/*
+ Paths are the folders' display names joined by "/", in modified UTF-7, as
+ GraphMailWorker::syncFolders builds them. A folder moves to another parent with /move and is renamed with a PATCH. The local
+ row keeps its id with the new path until the next folder sync, as after an IMAP RENAME.
+ */
+void TaskProcessor::performRemoteSyncbackCategoryViaGraph(Task * task) {
+    json & data = task->data();
+    string accountId = task->accountId();
+    string path = data["path"].get<string>();
+    string existingPath = data.count("existingPath") && data["existingPath"].is_string() ? data["existingPath"].get<string>() : "";
+    string token = GraphMailAccessToken(account);
+
+    size_t slash = path.rfind('/');
+    string parentPath = slash == string::npos ? "" : path.substr(0, slash);
+    string name = slash == string::npos ? path : path.substr(slash + 1);
+    // Paths are in modified UTF-7, as for IMAP; Graph takes the display name.
+    string displayName = AS_MCSTR(name)->mUTF7DecodedString()->UTF8Characters();
+    string parentGraphId = "msgfolderroot";
+    if (!parentPath.empty()) {
+        auto parent = _graphMailFolderAtPath(store, accountId, parentPath);
+        parentGraphId = parent ? GraphMailFolderId(*parent) : "";
+        if (parentGraphId.empty()) {
+            data["created"] = nullptr;
+            throw SyncException("graph-folder", "The folder " + parentPath + " is not on the server.", false);
+        }
+    }
+
+    shared_ptr<Folder> localModel = nullptr;
+    string graphId;
+    if (existingPath != "") {
+        localModel = _graphMailFolderAtPath(store, accountId, existingPath);
+        graphId = localModel ? GraphMailFolderId(*localModel) : "";
+        if (graphId.empty()) {
+            data["created"] = nullptr;
+            throw SyncException("graph-folder", "The folder " + existingPath + " is not on the server.", false);
+        }
+        size_t oldSlash = existingPath.rfind('/');
+        string oldParentPath = oldSlash == string::npos ? "" : existingPath.substr(0, oldSlash);
+        string oldName = oldSlash == string::npos ? existingPath : existingPath.substr(oldSlash + 1);
+        if (oldParentPath != parentPath) {
+            string url = MicrosoftGraphURL() + "/me/mailFolders/" + URLEscape(graphId) + "/move";
+            auto resp = PerformGraphRequest("POST", url, token, json{{"destinationId", parentGraphId}}.dump());
+            if (!resp.ok()) {
+                data["created"] = nullptr;
+                ThrowForGraphResponse(url, resp);
+            }
+            graphId = JSONString(resp.body, "id").empty() ? graphId : JSONString(resp.body, "id");
+        }
+        if (oldName != name) {
+            string url = MicrosoftGraphURL() + "/me/mailFolders/" + URLEscape(graphId);
+            auto resp = PerformGraphRequest("PATCH", url, token, json{{"displayName", displayName}}.dump());
+            if (!resp.ok()) {
+                data["created"] = nullptr;
+                ThrowForGraphResponse(url, resp);
+            }
+        }
+    } else {
+        string url = MicrosoftGraphURL() + "/me/mailFolders/" + URLEscape(parentGraphId) + "/childFolders";
+        auto resp = PerformGraphRequest("POST", url, token, json{{"displayName", displayName}}.dump());
+        if (!resp.ok()) {
+            data["created"] = nullptr;
+            ThrowForGraphResponse(url, resp);
+        }
+        graphId = JSONString(resp.body, "id");
+        localModel = make_shared<Folder>(MailUtils::idForFolder(accountId, path), accountId, 0);
+    }
+
+    localModel->setPath(path);
+    localModel->localStatus()["graphId"] = graphId;
+    data["created"] = localModel->toJSON();
+    store->save(localModel.get());
+    logger->info("Syncback of folder '{}' succeeded.", path);
+}
+
+// Graph deletes a folder with the folders inside it, so one holding a role is refused first.
+void TaskProcessor::performRemoteDestroyCategoryViaGraph(Task * task) {
+    json & data = task->data();
+    string accountId = task->accountId();
+    string path = data["path"].get<string>();
+
+    auto folder = _graphMailFolderAtPath(store, accountId, path);
+    string graphId = folder ? GraphMailFolderId(*folder) : "";
+    if (graphId.empty()) {
+        logger->info("Folder '{}' is not on the server; nothing to delete.", path);
+        return;
+    }
+    string prefix = path + "/";
+    for (auto & other : store->findAll<Folder>(Query().equal("accountId", accountId))) {
+        if (other->path().compare(0, prefix.size(), prefix) == 0 && other->role() != "") {
+            throw SyncException("folder-has-role-children", "Nothing was deleted: '" + other->path() + "' inside '" + path + "' is your " + other->role() + " folder.", false);
+        }
+    }
+    string url = MicrosoftGraphURL() + "/me/mailFolders/" + URLEscape(graphId);
+    auto resp = PerformGraphRequest("DELETE", url, GraphMailAccessToken(account));
+    if (!resp.ok() && resp.status != 404) {
+        ThrowForGraphResponse(url, resp);
+    }
+    logger->info("Deletion of folder '{}' succeeded.", path);
+    // The folder's rows go with the next folder sync, which this brings forward.
+    MailUtils::wakeAllWorkers();
+}
+
 static void _removeSentCopies(IMAPSession * session, MailStore * store, shared_ptr<Account> account, Folder & sent, IndexSet * uids) {
     vector<uint32_t> removed;
     for (unsigned int ii = 0; ii < uids->rangesCount(); ii++) {
@@ -2551,9 +2789,9 @@ static void _sendMIMEViaGraph(shared_ptr<Account> account, Data * mime, Address 
 }
 
 // Sends a composed draft through Graph. The builder's MIME must not carry Bcc.
-static void _sendViaGraph(shared_ptr<Account> account, MessageBuilder & builder, Array * bcc) {
+static void _sendViaGraph(shared_ptr<Account> account, MessageBuilder & builder, Array * bcc, bool deleteAfterSubmit) {
     vector<Attachment *> detached = _detachAttachmentsForGraph(builder);
-    _sendMIMEViaGraph(account, builder.data(), builder.header()->from(), bcc, detached, true);
+    _sendMIMEViaGraph(account, builder.data(), builder.header()->from(), bcc, detached, deleteAfterSubmit);
 }
 
 /*
@@ -2664,7 +2902,7 @@ void TaskProcessor::performRemoteSendDraft(Task * task) {
     logger->info("- Sending draft {}", draft.headerMessageId());
 
     // find the sent folder: folder OR label
-    bool isGmail = session->storedCapabilities()->containsIndex(IMAPCapabilityGmail);
+    bool isGmail = session != nullptr && session->storedCapabilities()->containsIndex(IMAPCapabilityGmail);
     bool sentIsGmailAllMail = false;
     auto sent = store->find<Folder>(Query().equal("accountId", account->id()).equal("role", "sent"));
     if (sent == nullptr) {
@@ -2806,9 +3044,18 @@ void TaskProcessor::performRemoteSendDraft(Task * task) {
         }
         builder.header()->setBcc(Array::array());
         logger->info("-- Sending through Microsoft Graph:");
-        _sendViaGraph(account, builder, bcc);
+        // With no IMAP to APPEND over, Exchange's own Sent Items copy is the one kept, and
+        // the Sent folder's delta brings it in.
+        _sendViaGraph(account, builder, bcc, !account->syncsMailViaGraph());
     } else {
         _sendViaSMTP(account, builder, messageDataForSent, perRecipientBodies, plaintext, multisend);
+    }
+
+    if (account->syncsMailViaGraph()) {
+        _graphMailDeleteCopies(account, store, draft);
+        store->remove(&draft);
+        MailUtils::wakeAllWorkers();
+        return;
     }
     
     /* 

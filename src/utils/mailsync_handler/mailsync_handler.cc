@@ -208,13 +208,26 @@ QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
 }
 
 /**
+ * @brief Whether MailSync reaches the account's mail through Microsoft Graph.
+ *
+ * GOA's Microsoft 365 provider (ms_graph) gives a Graph token alone and no IMAP
+ * or SMTP server.
+ */
+bool UsesGraphMail(const models::AccountInfo& account) {
+  return account.account_provider ==
+             models::AccountProvider::kGnomeOnlineAccountDaemon &&
+         account.provider_type == QStringLiteral("ms_graph");
+}
+
+/**
  * @brief Maps a GOA provider type to the provider name MailSync expects.
  */
 QString ProviderName(const QString& provider_type) {
   if (provider_type == QStringLiteral("google")) {
     return QStringLiteral("gmail");
   }
-  if (provider_type == QStringLiteral("microsoft") ||
+  if (provider_type == QStringLiteral("ms_graph") ||
+      provider_type == QStringLiteral("microsoft") ||
       provider_type == QStringLiteral("office365") ||
       provider_type == QStringLiteral("outlook")) {
     return QStringLiteral("office365");
@@ -260,6 +273,9 @@ QString BuildAccountJson(const models::AccountInfo& account) {
     settings.insert(QStringLiteral("refresh_token"), QStringLiteral("goa"));
     settings.insert(QStringLiteral("refresh_client_id"), QStringLiteral("goa"));
     settings.insert(QStringLiteral("external_token_endpoint"), true);
+  }
+  if (UsesGraphMail(account)) {
+    settings.insert(QStringLiteral("graph_mail"), true);
   }
 
   QJsonObject json;
@@ -1099,7 +1115,8 @@ QString MailsyncHandler::LaunchableBinary(const QString& binary,
 }
 
 QString MailsyncHandler::CredentialsError(const models::AccountInfo& account) {
-  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
+  if (!UsesGraphMail(account) &&
+      (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty())) {
     return tr("GOA account has no IMAP or SMTP host");
   }
   if (account.imap_auth_type == models::AuthType::kOauth2Auth) {

@@ -13,6 +13,7 @@
 #define TaskProcessor_hpp
 
 #include <stdio.h>
+#include <functional>
 #include <string>
 #include "json.hpp"
 #include "spdlog/spdlog.h"
@@ -48,7 +49,8 @@ struct TaskPlacement {
 // The local variant runs inside a transaction with the message's placements in hand;
 // the remote variant runs once per server folder holding a copy, with the items there.
 typedef void (*LocalChangeFn)(MailStore * store, Message * msg, const vector<Placement> & placements, json & data);
-typedef void (*RemoteChangeFn)(IMAPSession * session, MailStore * store, string accountId, Folder & source, vector<TaskPlacement *> & items, json & data);
+// A function, or a lambda holding the account for Graph mail, whose session is null.
+typedef std::function<void(IMAPSession * session, MailStore * store, string accountId, Folder & source, vector<TaskPlacement *> & items, json & data)> RemoteChangeFn;
 
 
 class TaskProcessor {
@@ -111,6 +113,10 @@ private:
     void performRemoteSyncbackMetadata(Task * task);
     
     void performRemoteDestroyCategory(Task * task);
+    void performRemoteSyncbackCategoryViaGraph(Task * task);
+    void performRemoteDestroyCategoryViaGraph(Task * task);
+    // Mail tasks of an account that syncs mail through Graph; false for any other task.
+    bool performRemoteMailViaGraph(Task * task, const string & cname);
     void performRemoteSendDraft(Task * task);
 
     void performRemoteSendFeatureUsageEvent(Task * task);

@@ -124,7 +124,7 @@ MailStore::MailStore() :
     SQLite::Statement(_db, "PRAGMA journal_size_limit = 67108864").executeStep();
 }
 
-static int CURRENT_VERSION = 17;
+static int CURRENT_VERSION = 18;
 static string VACUUM_TIME_KEY = "VACUUM_TIME";
 static time_t VACUUM_INTERVAL = 30 * 24 * 60 * 60; // 30 days
 
@@ -283,6 +283,11 @@ void MailStore::migrate() {
     // Rebuilt once for a database from before the newest change to how an event's times are read.
     if (version < 17) {
         recomputeEventTimes();
+    }
+    if (version < 18) {
+        for (string sql : V18_SETUP_QUERIES) {
+            SQLite::Statement(_db, sql).exec();
+        }
     }
 
     // Update the version flag. Note that we don't want to go from v3 back to v2

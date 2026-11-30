@@ -88,6 +88,7 @@ static vector<string> ACCOUNT_RESET_QUERIES = {
     "DELETE FROM `Label` WHERE `accountId` = ?",
     "DELETE FROM `MessageBody` WHERE `id` IN (SELECT id FROM `Message` WHERE `accountId` = ?)",
     "DELETE FROM `MessageFolder` WHERE `accountId` = ?",
+    "DELETE FROM `GraphMessage` WHERE `accountId` = ?",
     "DELETE FROM `MessageOrphan` WHERE `accountId` = ?",
     "DELETE FROM `Message` WHERE `accountId` = ?",
     "DELETE FROM `Task` WHERE `accountId` = ?",
@@ -391,6 +392,19 @@ static vector<string> V14_UPGRADE_QUERIES = {
 
     "CREATE VIRTUAL TABLE ContactSearch_v14 USING fts5(tokenize = 'porter unicode61', content_id UNINDEXED, content)",
     "CREATE VIRTUAL TABLE EventSearch_v14 USING fts5(tokenize = 'porter unicode61', content_id UNINDEXED, title, description, location, participants)",
+};
+
+// V18: the Graph id of each copy GraphMailWorker syncs, at the (folder, UID) it gave the copy.
+// `round` is the delta round that last listed it, for removing what a fresh round no longer lists.
+static vector<string> V18_SETUP_QUERIES = {
+    "CREATE TABLE IF NOT EXISTS GraphMessage ("
+        "accountId VARCHAR(8),"
+        "folderId VARCHAR(40),"
+        "uid INTEGER,"
+        "graphId TEXT,"
+        "round INTEGER DEFAULT 0,"
+        "PRIMARY KEY (folderId, uid))",
+    "CREATE UNIQUE INDEX IF NOT EXISTS GraphMessageIdIndex ON GraphMessage(folderId, graphId)",
 };
 
 static map<string, string> COMMON_FOLDER_NAMES = {

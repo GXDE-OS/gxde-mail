@@ -194,7 +194,15 @@ bool Account::createHelperFolders() {
 // Set by the client's Microsoft onboarding only when the user consented to Graph Mail.Send
 // and Mail.ReadWrite. Accounts authorized before that keep sending over SMTP: their refresh
 // tokens cannot be exchanged for a Graph mail token without the user signing in again.
+bool Account::syncsMailViaGraph() {
+    json & s = _data["settings"];
+    return s.count("graph_mail") && s["graph_mail"].is_boolean() && s["graph_mail"].get<bool>();
+}
+
 bool Account::sendsViaGraph() {
+    if (syncsMailViaGraph()) {
+        return true;
+    }
     json & s = _data["settings"];
     return s.count("graph_send") && s["graph_send"].is_boolean() && s["graph_send"].get<bool>();
 }

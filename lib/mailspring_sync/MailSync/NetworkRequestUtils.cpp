@@ -395,7 +395,10 @@ static GraphResponse _performGraphRequestOnce(const string & method, const strin
     curl_easy_setopt(curl_handle, CURLOPT_LOW_SPEED_TIME, 60L);
 
     CurlRequestData *requestData = new CurlRequestData();
-    requestData->headers = curl_slist_append(requestData->headers, "Accept: application/json");
+    bool acceptGiven = any_of(headers.begin(), headers.end(), [](const string & h) { return h.rfind("Accept:", 0) == 0; });
+    if (!acceptGiven) {
+        requestData->headers = curl_slist_append(requestData->headers, "Accept: application/json");
+    }
     if (accessToken != "") {
         requestData->headers = curl_slist_append(requestData->headers, ("Authorization: Bearer " + accessToken).c_str());
         // Ids that survive the draft moving to Sent Items, so the sent copy can be found by the

@@ -35,6 +35,7 @@
 #include "MailStore.hpp"
 #include "DeltaStream.hpp"
 #include "SyncWorker.hpp"
+#include "GraphMailWorker.hpp"
 #include "MetadataWorker.hpp"
 #include "MetadataExpirationWorker.hpp"
 #include "DAVWorker.hpp"
@@ -69,6 +70,9 @@ using option::ArgStatus;
 
 shared_ptr<SyncWorker> bgWorker = nullptr;
 shared_ptr<SyncWorker> fgWorker = nullptr;
+// Accounts with Graph mail (Account::syncsMailViaGraph) run these instead of the two above.
+shared_ptr<GraphMailWorker> bgGraphWorker = nullptr;
+shared_ptr<GraphMailWorker> fgGraphWorker = nullptr;
 shared_ptr<DAVWorker> davWorker = nullptr;
 shared_ptr<GoogleContactsWorker> contactsWorker = nullptr;
 shared_ptr<MicrosoftCalendarWorker> microsoftCalendarWorker = nullptr;
@@ -321,6 +325,81 @@ void runBackgroundSyncWorker() {
     }
 }
 
+void runGraphForegroundWorker() {
+    while(true) {
+        uint64_t wake = MailUtils::workerWakeGeneration();
+        try {
+            fgGraphWorker->idleCycleIteration();
+            SharedDeltaStream()->endConnectionError(fgGraphWorker->account->id());
+        } catch (SyncException & ex) {
+            exceptions::logCurrentExceptionWithStackTrace();
+            if (!ex.isRetryable()) {
+                abort();
+            }
+            if (ex.isOffline()) {
+                SharedDeltaStream()->beginConnectionError(fgGraphWorker->account->id());
+            }
+            spdlog::get("logger")->info("--sleeping");
+            SharedDeltaStream()->emitWorkerState("foreground", {{"state", "sleeping"}, {"error", true}});
+            MailUtils::sleepWorkerUntilWakeOrSec(120, wake);
+            SharedDeltaStream()->emitWorkerState("foreground", {{"state", "busy"}});
+        } catch (...) {
+            exceptions::logCurrentExceptionWithStackTrace();
+            abort();
+        }
+    }
+}
+
+// As runBackgroundSyncWorker, over Microsoft Graph.
+void runGraphBackgroundWorker() {
+    bool started = false;
+    MailUtils::sleepWorkerUntilWakeOrSec(bgGraphWorker->account->startDelay());
+
+    while(true) {
+        uint64_t wake = MailUtils::workerWakeGeneration();
+        bool failed = false;
+        SharedDeltaStream()->emitWorkerState("background", {{"state", "running"}, {"wake", wake}});
+        try {
+            if (!started || bgWorkerShouldMarkAll) {
+                bgGraphWorker->markAllFoldersBusy();
+                bgWorkerShouldMarkAll = false;
+            }
+            if (!started) {
+                // The foreground waits for the inbox's first round, which syncNow reads below.
+                bgGraphWorker->releaseUnattemptedBodyFetches();
+                if (!fgThread) {
+                    fgThread = new std::thread([&]() {
+                        SetThreadName("foreground");
+                        fgGraphWorker = make_shared<GraphMailWorker>(bgGraphWorker->account);
+                        runGraphForegroundWorker();
+                    });
+                }
+                started = true;
+            }
+            bool moreToSync = true;
+            while(moreToSync) {
+                moreToSync = bgGraphWorker->syncNow();
+            }
+            SharedDeltaStream()->endConnectionError(bgGraphWorker->account->id());
+        } catch (SyncException & ex) {
+            exceptions::logCurrentExceptionWithStackTrace();
+            if (!ex.isRetryable()) {
+                abort();
+            }
+            if (ex.isOffline()) {
+                SharedDeltaStream()->beginConnectionError(bgGraphWorker->account->id());
+            }
+            spdlog::get("logger")->info("--sleeping");
+            failed = true;
+        } catch (...) {
+            exceptions::logCurrentExceptionWithStackTrace();
+            abort();
+        }
+        SharedDeltaStream()->emitWorkerState("background", {{"state", "sleeping"}, {"wake", wake}, {"error", failed}});
+        MailUtils::sleepWorkerUntilWakeOrSec(120, wake);
+    }
+}
+
 // Graph contacts take their own token, so a contacts consent the account lacks (or an admin
 // revoked) stops contact sync alone. Thrown on, runCalContactsSyncWorker would read the refusal
 // as a failed sign-in and stop Graph calendar sync with it.
@@ -447,8 +526,32 @@ static json _rejectedCertificate(string service, string host, unsigned int port,
     return certificate;
 }
 
+// Graph mail has no IMAP or SMTP to sign in to: reading the inbox proves the token.
+static int runTestGraphMail(shared_ptr<Account> account, string & errorService) {
+    errorService = "microsoft graph";
+    alogger.log("\n\n----------MICROSOFT GRAPH----------\n");
+    string token = GraphMailAccessToken(account);
+    auto resp = PerformGraphRequest("GET", MicrosoftGraphURL() + "/me/mailFolders/inbox?$select=id", token);
+    json result = {{"error", nullptr}, {"error_service", errorService}, {"log", ""}, {"account", nullptr}};
+    if (resp.ok()) {
+        alogger.log("The inbox is readable through Microsoft Graph.\n");
+        result["log"] = alogger.accumulated;
+        result["account"] = account->toJSON();
+        cout << result.dump();
+        return 0;
+    }
+    alogger.log("Reading the inbox returned HTTP " + to_string(resp.status) + ": " + GraphErrorDescription(resp) + "\n");
+    result["log"] = alogger.accumulated;
+    result["error"] = (resp.status == 401 || resp.status == 403) ? "ErrorAuthentication" : "ErrorConnection";
+    cout << result.dump();
+    return 1;
+}
+
 int runTestAuth(shared_ptr<Account> account, string & errorService) {
     AutoreleasePool pool;
+    if (account->syncsMailViaGraph()) {
+        return runTestGraphMail(account, errorService);
+    }
 
     // Enable very detailed mailcore logging and redirect the messages to our accumulator log
     MCLogEnabled = 1;
@@ -968,6 +1071,8 @@ static void finishCommands(const string & type, int count, bool interruptForegro
     };
     if (interruptForeground && fgWorker) {
         fgWorker->idleInterrupt([&] { emit(true); });
+    } else if (interruptForeground && fgGraphWorker) {
+        fgGraphWorker->idleInterrupt([&] { emit(true); });
     } else {
         emit(false);
     }
@@ -1070,6 +1175,7 @@ void runListenOnMainThread(shared_ptr<Account> account) {
                     ids.push_back(id.get<string>());
                 }
                 if (fgWorker) fgWorker->idleQueueBodiesToSync(ids);
+                if (fgGraphWorker) fgGraphWorker->idleQueueBodiesToSync(ids);
                 interruptForeground = true;
             }
 
@@ -1380,6 +1486,11 @@ string exectuablePath = argv[0];
         fgThread = nullptr; // started after background iteration
         bgThread = new std::thread([&]() {
             SetThreadName("background");
+            if (account->syncsMailViaGraph()) {
+                bgGraphWorker = make_shared<GraphMailWorker>(account);
+                runGraphBackgroundWorker();
+                return;
+            }
             bgWorker = make_shared<SyncWorker>(account);
             runBackgroundSyncWorker();
         });

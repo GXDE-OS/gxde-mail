@@ -66,6 +66,8 @@ public:
     string SMTPVerification();
     bool createHelperFolders();
     bool sendsViaGraph();
+    // No IMAP or SMTP: mail is synced and sent through Microsoft Graph (GraphMailWorker).
+    bool syncsMailViaGraph();
     bool syncsCalendarsViaGraph();
     bool syncsContactsViaGraph();
 
