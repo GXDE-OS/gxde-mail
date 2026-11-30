@@ -1,0 +1,64 @@
+# Maintainer: CharOfString <root@charofstring.cc>
+
+pkgname=gxde-mail
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Mail client for GXDE'
+arch=('x86_64' 'aarch64' 'loong64' 'riscv64')
+url='https://github.com/GXDE-OS/gxde-mail'
+
+license=(
+  'GPL-3.0-or-later'
+  'GPL-3.0-only'
+  'Apache-2.0'
+  'MIT'
+  'BSD-2-Clause'
+  'BSD-3-Clause'
+  'Unicode-3.0'
+)
+
+depends=(
+  'gcc-libs'
+  'glibc'
+  'gxtk7'
+  'libsecret'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-svg'
+  'qt6-webengine'
+  # MailSync
+  'c-ares'
+  'curl'
+  'glib2'
+  'icu'
+  'libsasl'
+  'libxml2'
+  'openssl'
+  'util-linux-libs'
+  'xz'
+  'zlib'
+)
+makedepends=('cmake' 'tidy')
+optdepends=(
+  'gnome-keyring: keep the passwords of IMAP accounts'
+  'gnome-online-accounts: use the accounts of GNOME Online Accounts'
+)
+
+build() {
+  cd "$startdir/.."
+  lib/make-mailsync "$srcdir/mailsync-build" "$(nproc)"
+
+  cmake -B "$srcdir/build" -S . \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DGXDE_MAIL_MAILSYNC="$srcdir/mailsync-build/mailsync/mailsync"
+  cmake --build "$srcdir/build"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+
+  rm "$pkgdir/usr/share/doc/$pkgname/COPYING"
+  install -dm755 "$pkgdir/usr/share/licenses"
+  ln -s "../doc/$pkgname" "$pkgdir/usr/share/licenses/$pkgname"
+}
