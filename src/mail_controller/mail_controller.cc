@@ -2,7 +2,8 @@
  *
  * This program is free software: you can redistribute it and/or modify it under
  * the terms of the GNU General Public License as published by the Free Software
- * Foundation, version 3.
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
@@ -345,6 +346,10 @@ qint64 MailController::date() const {
 }
 
 QString MailController::body() const { return body_.body; }
+
+bool MailController::bodyFetching() const {
+  return static_cast<bool>(body_cancel_);
+}
 
 QString MailController::bodyHtml() const {
   if (body_.body.isEmpty()) {
@@ -840,9 +845,8 @@ void MailController::LoadSelectedBody() {
   body_.subject = message.value(QStringLiteral("subject")).toString();
   body_.from = message.value(QStringLiteral("from")).toString();
   body_.is_plaintext = true;
-  body_.body = tr("Fetching message body…");
-  emit selectedMessageChanged();
   FetchBody(info, message_id);
+  emit selectedMessageChanged();
 }
 
 void MailController::FetchBody(const models::AccountInfo& info,

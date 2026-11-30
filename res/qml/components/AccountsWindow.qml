@@ -115,8 +115,8 @@ GXMainWindow {
   component SideButton: T.AbstractButton {
     id: sideButton
 
-    property string iconName
-    property string fallbackIconName
+    // A line icon (MailIcon).
+    property string mailIcon
     property bool current: false
 
     Layout.fillWidth: true
@@ -135,16 +135,14 @@ GXMainWindow {
     }
 
     contentItem: Item {
-      GXThemeIcon {
+      MailIcon {
         id: sideIcon
 
         anchors.left: parent.left
         anchors.leftMargin: 28
         anchors.verticalCenter: parent.verticalCenter
-        width: 16
-        height: 16
-        name: sideButton.iconName
-        fallbackName: sideButton.fallbackIconName
+        name: sideButton.mailIcon
+        color: sideButton.current ? MailStyle.accent : MailStyle.text
       }
 
       Label {
@@ -273,15 +271,13 @@ GXMainWindow {
         // GNOME Online Accounts signs in to these with OAuth2.
         SideButton {
           visible: mailController.onlineAccountsAvailable
-          iconName: "goa-panel"
-          fallbackIconName: "applications-internet"
+          mailIcon: "goa_connector"
           text: qsTr("Add Gmail/Exchange Account")
           onClicked: mailController.openOnlineAccounts()
         }
 
         SideButton {
-          iconName: "list-add"
-          fallbackIconName: "list-add-symbolic"
+          mailIcon: "add"
           text: qsTr("Add IMAP/SMTP Account")
           current: accountsWindow.adding
           onClicked: accountsWindow.startAdding()

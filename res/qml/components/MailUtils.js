@@ -104,6 +104,25 @@ function labelDepth(path) {
 /**
  * Theme icon names for a folder: [name, fallback].
  */
+// The line icon (MailIcon) of a folder role; empty for an ordinary folder or
+// label.
+function roleMailIcon(role) {
+  switch (role) {
+  case "inbox": return "inbox"
+  case "sent": return "sent_email"
+  case "drafts": return "draft"
+  case "trash": return "deleted"
+  case "spam": return "spam"
+  case "starred": return "starred"
+  case "important": return "important_email"
+  case "all":
+  case "archive": return "all_mail"
+  case "snoozed": return "delayed"
+  case "unread": return "unread"
+  }
+  return ""
+}
+
 function roleIcon(role) {
   switch (role) {
   case "inbox": return ["mail-folder-inbox", "mail-inbox"]

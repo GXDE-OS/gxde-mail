@@ -42,44 +42,29 @@ Row {
 
   spacing: 2
 
-  // Letters rather than the theme icons, which some themes draw alike.
-  component LetterButton: IconButton {
-    implicitWidth: 30
-    leftPadding: 0
-    rightPadding: 0
-    label.font.pixelSize: 15
-    label.font.family: "serif"
-    label.width: 30
-    label.horizontalAlignment: Text.AlignHCenter
-  }
-
-  LetterButton {
-    text: "B"
-    label.font.bold: true
+  IconButton {
+    mailIcon: "bold"
     toolTip: qsTr("Bold (Ctrl+B)")
     checked: bar.editor.bold
     onClicked: bar.editor.setBold(!bar.editor.bold)
   }
 
-  LetterButton {
-    text: "I"
-    label.font.italic: true
+  IconButton {
+    mailIcon: "italic"
     toolTip: qsTr("Italic (Ctrl+I)")
     checked: bar.editor.italic
     onClicked: bar.editor.setItalic(!bar.editor.italic)
   }
 
-  LetterButton {
-    text: "U"
-    label.font.underline: true
+  IconButton {
+    mailIcon: "underline"
     toolTip: qsTr("Underline (Ctrl+U)")
     checked: bar.editor.underline
     onClicked: bar.editor.setUnderline(!bar.editor.underline)
   }
 
-  LetterButton {
-    text: "S"
-    label.font.strikeout: true
+  IconButton {
+    mailIcon: "strike_line"
     toolTip: qsTr("Strikethrough")
     checked: bar.editor.strikeout
     onClicked: bar.editor.setStrikeout(!bar.editor.strikeout)
@@ -90,7 +75,7 @@ Row {
   IconButton {
     id: colorButton
 
-    iconName: "format-text-color"
+    mailIcon: "font_color_base"
     toolTip: qsTr("Text color")
     checked: colorPopup.opened
     onClicked: colorPopup.open()
@@ -195,27 +180,27 @@ Row {
   Separator { }
 
   IconButton {
-    iconName: "format-list-unordered"
+    mailIcon: "bulletin"
     toolTip: qsTr("Bulleted list")
     checked: bar.editor.listStyle === 1
     onClicked: bar.editor.toggleList(1)
   }
 
   IconButton {
-    iconName: "format-list-ordered"
+    mailIcon: "list_number"
     toolTip: qsTr("Numbered list")
     checked: bar.editor.listStyle === 2
     onClicked: bar.editor.toggleList(2)
   }
 
   IconButton {
-    iconName: "format-indent-less"
+    mailIcon: "indent_decrease"
     toolTip: qsTr("Decrease indent")
     onClicked: bar.editor.indent(-1)
   }
 
   IconButton {
-    iconName: "format-indent-more"
+    mailIcon: "indent_increase"
     toolTip: qsTr("Increase indent")
     onClicked: bar.editor.indent(1)
   }
@@ -223,15 +208,14 @@ Row {
   Separator { }
 
   IconButton {
-    iconName: "insert-link"
+    mailIcon: "add_link"
     toolTip: qsTr("Link (Ctrl+K)")
     checked: bar.editor.link.length > 0
     onClicked: bar.linkRequested()
   }
 
   IconButton {
-    iconName: "edit-clear-all"
-    fallbackIconName: "edit-clear"
+    mailIcon: "clear_format"
     toolTip: qsTr("Clear formatting")
     onClicked: bar.editor.clearFormatting()
   }

@@ -2,7 +2,8 @@
  *
  * This program is free software: you can redistribute it and/or modify it under
  * the terms of the GNU General Public License as published by the Free Software
- * Foundation, version 3.
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
@@ -68,6 +69,8 @@ class MailController : public QObject {
   Q_PROPERTY(qint64 date READ date NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString body READ body NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString bodyHtml READ bodyHtml NOTIFY selectedMessageChanged)
+  // The body of the message shown is being downloaded.
+  Q_PROPERTY(bool bodyFetching READ bodyFetching NOTIFY selectedMessageChanged)
   Q_PROPERTY(
       bool bodyIsPlaintext READ bodyIsPlaintext NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -100,6 +103,7 @@ class MailController : public QObject {
   qint64 date() const;
   QString body() const;
   QString bodyHtml() const;
+  bool bodyFetching() const;
   bool bodyIsPlaintext() const;
   QString status() const;
   bool busy() const;

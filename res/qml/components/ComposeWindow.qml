@@ -24,7 +24,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Gxde
 import QtQuick.Dialogs
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
 
@@ -691,7 +690,7 @@ GXMainWindow {
 
         IconButton {
           implicitHeight: 36
-          iconName: "mail-attachment"
+          mailIcon: "attachment"
           text: qsTr("Attach")
           toolTip: qsTr("Attach files; you can also drop them on this window")
           onClicked: fileDialog.open()
@@ -701,8 +700,7 @@ GXMainWindow {
           id: signatureButton
 
           implicitHeight: 36
-          iconName: "document-edit"
-          fallbackIconName: "accessories-text-editor"
+          mailIcon: "signature"
           text: qsTr("Signature")
           toolTip: qsTr("Choose a signature")
           checked: signatureMenu.opened
@@ -766,8 +764,8 @@ GXMainWindow {
         IconButton {
           implicitWidth: 36
           implicitHeight: 36
-          iconName: "edit-delete"
-          fallbackIconName: "user-trash"
+          mailIcon: "deleted"
+          iconColor: hovered ? MailStyle.danger : MailStyle.text
           toolTip: qsTr("Discard")
           onClicked: compose.discard()
         }
@@ -801,17 +799,11 @@ GXMainWindow {
               anchors.centerIn: parent
               spacing: 8
 
-              GXThemeIcon {
+              // White on the accent color.
+              MailIcon {
                 anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                name: "mail-send"
-                fallbackName: "document-send"
-                // White on the accent color.
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                  brightness: 1
-                }
+                name: "sent_email"
+                color: "#ffffff"
               }
 
               Label {
@@ -855,12 +847,12 @@ GXMainWindow {
           anchors.centerIn: parent
           spacing: 10
 
-          GXThemeIcon {
+          MailIcon {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 48
             height: 48
-            name: "mail-attachment"
-            opacity: 0.6
+            name: "attachment"
+            color: MailStyle.accent
           }
 
           Label {

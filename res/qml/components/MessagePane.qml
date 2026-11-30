@@ -225,19 +225,14 @@ Item {
         border.color: MailStyle.accent
       }
 
-      GXThemeIcon {
+      MailIcon {
         anchors.left: parent.left
         anchors.leftMargin: 11
         anchors.verticalCenter: parent.verticalCenter
         width: 14
         height: 14
-        name: "edit-find"
-        fallbackName: "system-search"
-        opacity: 0.5
-        layer.enabled: MailStyle.dark
-        layer.effect: MultiEffect {
-          brightness: 0.75
-        }
+        name: "search"
+        color: searchField.activeFocus ? MailStyle.accent : MailStyle.tertiaryText
       }
 
       MouseArea {
@@ -448,13 +443,13 @@ Item {
     visible: messageModel.count === 0
     spacing: 10
 
-    GXThemeIcon {
+    MailIcon {
       Layout.alignment: Qt.AlignHCenter
       Layout.preferredWidth: 56
       Layout.preferredHeight: 56
-      name: pane.filterText.length > 0 ? "edit-find" : "mail-folder-inbox"
-      fallbackName: pane.filterText.length > 0 ? "system-search" : "mail-inbox"
-      opacity: 0.3
+      name: pane.filterText.length > 0 ? "search" : "inbox"
+      color: MailStyle.tertiaryText
+      opacity: 0.6
     }
 
     Label {

@@ -120,9 +120,10 @@ Rectangle {
     component ActionRow: T.AbstractButton {
       id: actionRow
 
-      property string iconName
-      property string fallbackIconName
+      property string mailIcon
+      property color iconColor: MailStyle.text
       property string toolTip
+      // The icon turns while it is so.
       property bool busy: false
 
       Layout.fillWidth: true
@@ -143,29 +144,27 @@ Rectangle {
       }
 
       contentItem: Item {
-        GXThemeIcon {
+        MailIcon {
           id: actionIcon
 
           anchors.left: parent.left
           anchors.leftMargin: 24
           anchors.verticalCenter: parent.verticalCenter
-          width: 16
-          height: 16
-          visible: !actionRow.busy
-          name: actionRow.iconName
-          fallbackName: actionRow.fallbackIconName
-          layer.enabled: MailStyle.dark
-          layer.effect: MultiEffect {
-            brightness: 0.75
-          }
-        }
+          name: actionRow.mailIcon
+          color: actionRow.busy ? MailStyle.secondaryText : actionRow.iconColor
 
-        BusyIndicator {
-          anchors.centerIn: actionIcon
-          width: 16
-          height: 16
-          running: actionRow.busy
-          visible: running
+          RotationAnimator on rotation {
+            running: actionRow.busy
+            from: 0
+            to: 360
+            duration: 1000
+            loops: Animation.Infinite
+            // Ends upright, rather than where it was.
+            onRunningChanged: {
+              if (!running)
+                actionIcon.rotation = 0
+            }
+          }
         }
 
         Label {
@@ -189,8 +188,7 @@ Rectangle {
 
     ActionRow {
       text: qsTr("Compose")
-      iconName: "mail-message-new"
-      fallbackIconName: "document-edit"
+      mailIcon: "compose_email"
       toolTip: qsTr("Write a new message (Ctrl+N)")
       onClicked: pane.composeRequested()
     }
@@ -199,8 +197,7 @@ Rectangle {
     ActionRow {
       text: mailController.busy && mailController.status.length > 0
             ? mailController.status : qsTr("Sync")
-      iconName: "view-refresh"
-      fallbackIconName: "emblem-synchronizing"
+      mailIcon: "sync_email"
       toolTip: qsTr("Sync with the server (F5)")
       busy: mailController.busy
       enabled: !mailController.busy
@@ -281,6 +278,8 @@ Rectangle {
                                              && pane.folders[index - 1].system !== modelData.system
           readonly property bool checked: modelData.row === mailController.labelIndex
           readonly property var icons: MailUtils.roleIcon(label.role)
+          readonly property string mailIcon: modelData.system
+                                             ? MailUtils.roleMailIcon(label.role) : ""
           readonly property real rowOffset: row.y
 
           onCheckedChanged: {
@@ -330,6 +329,17 @@ Rectangle {
               }
             }
 
+            // The folders with a role; the selected one in the accent color,
+            // like its name.
+            MailIcon {
+              anchors.left: parent.left
+              anchors.leftMargin: 24
+              anchors.verticalCenter: parent.verticalCenter
+              visible: entry.mailIcon.length > 0
+              name: entry.mailIcon
+              color: entry.checked ? MailStyle.accent : MailStyle.secondaryText
+            }
+
             GXThemeIcon {
               id: folderIcon
 
@@ -339,9 +349,10 @@ Rectangle {
               anchors.verticalCenter: parent.verticalCenter
               width: 16
               height: 16
+              // Keeps the place of the line icon, which has none of its own.
+              opacity: entry.mailIcon.length > 0 ? 0 : entry.checked ? 1 : 0.8
               name: entry.icons[0]
               fallbackName: entry.icons[1]
-              opacity: entry.checked ? 1 : 0.8
               // Theme glyphs are dark; the dark theme lightens the plain ones.
               layer.enabled: MailStyle.dark && entry.modelData.system
               layer.effect: MultiEffect {
@@ -497,14 +508,13 @@ Rectangle {
           }
         }
 
-        GXThemeIcon {
+        MailIcon {
           Layout.rightMargin: 8
-          Layout.preferredWidth: 10
-          Layout.preferredHeight: 10
+          Layout.preferredWidth: 12
+          Layout.preferredHeight: 12
           visible: mailController.accounts.length > 0
-          name: "go-up"
-          fallbackName: "pan-up-symbolic"
-          opacity: 0.5
+          name: "account_pop_up_menu_chevron_up"
+          color: MailStyle.secondaryText
         }
       }
 

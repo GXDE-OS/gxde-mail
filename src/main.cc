@@ -2,7 +2,8 @@
  *
  * This program is free software: you can redistribute it and/or modify it under
  * the terms of the GNU General Public License as published by the Free Software
- * Foundation, version 3.
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
  *
  * This program is distributed in the hope that it will be useful, but WITHOUT
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
@@ -31,6 +32,7 @@
 #include "src/mail_signature/signature_manager.h"
 #include "src/translation_loader/translation_loader.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
+#include "src/utils/mail_icon_provider/mail_icon_provider.h"
 
 int main(int argc, char* argv[]) {
   absl::InitializeLog();
@@ -70,6 +72,9 @@ int main(int argc, char* argv[]) {
   gxde::mail::controllers::SignatureManager signatures;
 
   QQmlApplicationEngine engine;
+  // The engine owns it.
+  engine.addImageProvider(QStringLiteral("mailicon"),
+                          new gxde::mail::utils::MailIconProvider());
   engine.rootContext()->setContextProperty(QStringLiteral("mailController"),
                                            &controller);
   engine.rootContext()->setContextProperty(QStringLiteral("signatureManager"),

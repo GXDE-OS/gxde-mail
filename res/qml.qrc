@@ -11,6 +11,7 @@
     <file>qml/components/IconButton.qml</file>
     <file>qml/components/LetterAvatar.qml</file>
     <file>qml/components/LinkPopup.qml</file>
+    <file>qml/components/MailIcon.qml</file>
     <file>qml/components/MailStyle.qml</file>
     <file>qml/components/MailUtils.js</file>
     <file>qml/components/MessagePane.qml</file>

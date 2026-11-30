@@ -31,6 +31,9 @@ T.AbstractButton {
 
   property string iconName
   property string fallbackIconName
+  // A line icon (MailIcon) in place of the theme icon.
+  property string mailIcon
+  property color iconColor: control.checked ? MailStyle.accent : control.textColor
   property int iconSize: 16
   property string toolTip
   property color textColor: MailStyle.text
@@ -60,11 +63,21 @@ T.AbstractButton {
     spacing: 6
     opacity: control.enabled ? 1 : 0.35
 
+    MailIcon {
+      anchors.verticalCenter: parent.verticalCenter
+      width: control.iconSize
+      height: control.iconSize
+      visible: control.mailIcon.length > 0
+      name: control.mailIcon
+      color: control.iconColor
+      opacity: control.checked || control.hovered ? 1 : 0.8
+    }
+
     GXThemeIcon {
       anchors.verticalCenter: parent.verticalCenter
       width: control.iconSize
       height: control.iconSize
-      visible: control.iconName.length > 0
+      visible: control.iconName.length > 0 && control.mailIcon.length === 0
       name: control.iconName
       fallbackName: control.fallbackIconName
       opacity: control.checked || control.hovered ? 1 : 0.8

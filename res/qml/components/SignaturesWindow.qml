@@ -222,16 +222,14 @@ GXMainWindow {
               }
 
               contentItem: Item {
-                GXThemeIcon {
+                MailIcon {
                   id: rowIcon
 
                   anchors.left: parent.left
                   anchors.leftMargin: 28
                   anchors.verticalCenter: parent.verticalCenter
-                  width: 16
-                  height: 16
-                  name: "document-edit"
-                  fallbackName: "accessories-text-editor"
+                  name: "signature"
+                  color: signatureRow.current ? MailStyle.accent : MailStyle.secondaryText
                 }
 
                 Label {
@@ -276,16 +274,13 @@ GXMainWindow {
           }
 
           contentItem: Item {
-            GXThemeIcon {
+            MailIcon {
               id: addIcon
 
               anchors.left: parent.left
               anchors.leftMargin: 28
               anchors.verticalCenter: parent.verticalCenter
-              width: 16
-              height: 16
-              name: "list-add"
-              fallbackName: "list-add-symbolic"
+              name: "add"
             }
 
             Label {
@@ -332,12 +327,12 @@ GXMainWindow {
         visible: signaturesWindow.selected === null
         spacing: 12
 
-        GXThemeIcon {
+        MailIcon {
           Layout.alignment: Qt.AlignHCenter
           Layout.preferredWidth: 56
           Layout.preferredHeight: 56
-          name: "document-edit"
-          fallbackName: "accessories-text-editor"
+          name: "signature"
+          color: MailStyle.tertiaryText
           opacity: 0.6
         }
 
@@ -404,8 +399,8 @@ GXMainWindow {
           }
 
           IconButton {
-            iconName: "edit-delete"
-            fallbackIconName: "user-trash"
+            mailIcon: "deleted"
+            iconColor: hovered ? MailStyle.danger : MailStyle.text
             toolTip: qsTr("Delete this signature")
             onClicked: deleteDialog.open()
           }
@@ -432,8 +427,7 @@ GXMainWindow {
           }
 
           IconButton {
-            iconName: "insert-image"
-            fallbackIconName: "image-x-generic"
+            mailIcon: "insert_picture"
             toolTip: qsTr("Insert image")
             onClicked: imageDialog.open()
           }

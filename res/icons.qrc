@@ -1,0 +1,39 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <!-- Line icons; MailIconProvider tints them. -->
+  <qresource prefix="/icons">
+    <file alias="tabler/account_pop_up_menu_chevron_up.svg">icons/tabler/account_pop_up_menu_chevron_up.svg</file>
+    <file alias="tabler/add.svg">icons/tabler/add.svg</file>
+    <file alias="tabler/add_link.svg">icons/tabler/add_link.svg</file>
+    <file alias="tabler/all_mail.svg">icons/tabler/all_mail.svg</file>
+    <file alias="tabler/attachment.svg">icons/tabler/attachment.svg</file>
+    <file alias="tabler/bold.svg">icons/tabler/bold.svg</file>
+    <file alias="tabler/bulletin.svg">icons/tabler/bulletin.svg</file>
+    <file alias="tabler/chevron_up.svg">icons/tabler/chevron_up.svg</file>
+    <file alias="tabler/clear_format.svg">icons/tabler/clear_format.svg</file>
+    <file alias="tabler/compose_email.svg">icons/tabler/compose_email.svg</file>
+    <file alias="tabler/delayed.svg">icons/tabler/delayed.svg</file>
+    <file alias="tabler/deleted.svg">icons/tabler/deleted.svg</file>
+    <file alias="tabler/downloading_email.svg">icons/tabler/downloading_email.svg</file>
+    <file alias="tabler/draft.svg">icons/tabler/draft.svg</file>
+    <file alias="tabler/font_color_base.svg">icons/tabler/font_color_base.svg</file>
+    <file alias="tabler/goa_connector.svg">icons/tabler/goa_connector.svg</file>
+    <file alias="tabler/important_email.svg">icons/tabler/important_email.svg</file>
+    <file alias="tabler/inbox.svg">icons/tabler/inbox.svg</file>
+    <file alias="tabler/indent_decrease.svg">icons/tabler/indent_decrease.svg</file>
+    <file alias="tabler/indent_increase.svg">icons/tabler/indent_increase.svg</file>
+    <file alias="tabler/insert_picture.svg">icons/tabler/insert_picture.svg</file>
+    <file alias="tabler/italic.svg">icons/tabler/italic.svg</file>
+    <file alias="tabler/list_number.svg">icons/tabler/list_number.svg</file>
+    <file alias="tabler/mail_opened.svg">icons/tabler/mail_opened.svg</file>
+    <file alias="tabler/search.svg">icons/tabler/search.svg</file>
+    <file alias="tabler/sent_email.svg">icons/tabler/sent_email.svg</file>
+    <file alias="tabler/signature.svg">icons/tabler/signature.svg</file>
+    <file alias="tabler/spam.svg">icons/tabler/spam.svg</file>
+    <file alias="tabler/starred.svg">icons/tabler/starred.svg</file>
+    <file alias="tabler/strike_line.svg">icons/tabler/strike_line.svg</file>
+    <file alias="tabler/sync_email.svg">icons/tabler/sync_email.svg</file>
+    <file alias="tabler/underline.svg">icons/tabler/underline.svg</file>
+    <file alias="tabler/unread.svg">icons/tabler/unread.svg</file>
+  </qresource>
+</RCC>

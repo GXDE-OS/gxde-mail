@@ -198,18 +198,36 @@ Item {
         visible: mailController.bodyHtml.length === 0
         spacing: 10
 
+        // The body comes from the server; the icon breathes meanwhile.
+        MailIcon {
+          Layout.alignment: Qt.AlignHCenter
+          Layout.preferredWidth: 40
+          Layout.preferredHeight: 40
+          visible: mailController.bodyFetching
+          name: "downloading_email"
+          color: MailStyle.accent
+
+          SequentialAnimation on opacity {
+            running: mailController.bodyFetching
+            loops: Animation.Infinite
+            NumberAnimation { from: 1; to: 0.35; duration: 700; easing.type: Easing.InOutSine }
+            NumberAnimation { from: 0.35; to: 1; duration: 700; easing.type: Easing.InOutSine }
+          }
+        }
+
         BusyIndicator {
           Layout.alignment: Qt.AlignHCenter
           Layout.preferredWidth: 28
           Layout.preferredHeight: 28
-          running: mailController.busy
+          running: mailController.busy && !mailController.bodyFetching
           visible: running
         }
 
         Label {
           Layout.alignment: Qt.AlignHCenter
-          text: mailController.busy ? qsTr("Loading message…")
-                                    : qsTr("No message body available")
+          text: mailController.bodyFetching ? qsTr("Downloading the message…")
+              : mailController.busy ? qsTr("Loading message…")
+              : qsTr("No message body available")
           color: "#8e8e90"
         }
       }
@@ -222,13 +240,13 @@ Item {
     visible: !pane.hasMessage
     spacing: 12
 
-    GXThemeIcon {
+    MailIcon {
       Layout.alignment: Qt.AlignHCenter
       Layout.preferredWidth: 88
       Layout.preferredHeight: 88
-      name: "internet-mail"
-      fallbackName: "mail-message"
-      opacity: 0.3
+      name: "mail_opened"
+      color: MailStyle.tertiaryText
+      opacity: 0.6
     }
 
     Label {

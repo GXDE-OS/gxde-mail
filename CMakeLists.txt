@@ -33,6 +33,7 @@ find_package(Qt6
     Quick
     QuickControls2
     Sql
+    Svg
     WebEngineQuick
     Widgets
   REQUIRED
@@ -107,6 +108,7 @@ add_executable(gxde_mail
   res/qml.qrc
   res/translations.qrc
   res/data.qrc
+  res/icons.qrc
   src/mail_controller/mail_controller.cc
   src/mail_controller/mail_controller.h
   src/mail_editor/message_editor.cc
@@ -117,6 +119,8 @@ add_executable(gxde_mail
   src/utils/daemon_client/daemon_client.h
   src/utils/exposure_watcher/exposure_watcher.cc
   src/utils/exposure_watcher/exposure_watcher.h
+  src/utils/mail_icon_provider/mail_icon_provider.cc
+  src/utils/mail_icon_provider/mail_icon_provider.h
   src/utils/mail_providers/mail_providers.cc
   src/utils/mail_providers/mail_providers.h
 )
@@ -130,6 +134,7 @@ target_link_libraries(gxde_mail
   Qt::Quick
   Qt::QuickControls2
   Qt::Sql
+  Qt::Svg
   Qt::WebEngineQuick
   gxde_mail_core
   gxde_mail_translation_loader

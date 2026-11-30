@@ -386,12 +386,18 @@ Item {
                 horizontalAlignment: Text.AlignLeft
               }
 
-              GXThemeIcon {
+              // Up when the servers are shown, turning down as they fold.
+              MailIcon {
                 Layout.rightMargin: 12
                 Layout.preferredWidth: 12
                 Layout.preferredHeight: 12
-                name: editor.serversShown ? "go-up" : "go-down"
-                opacity: 0.6
+                name: "chevron_up"
+                color: MailStyle.secondaryText
+                rotation: editor.serversShown ? 0 : 180
+
+                Behavior on rotation {
+                  RotationAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
               }
             }
           }
