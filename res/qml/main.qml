@@ -93,6 +93,15 @@ GXMainWindow {
       onTriggered: window.manageAccounts()
     }
 
+    // The daemon goes on receiving mail, and telling of it, with the window
+    // closed, and starts at login.
+    MenuItem {
+      text: qsTr("Receive Mail in the Background")
+      checkable: true
+      checked: mailController.backgroundSync
+      onTriggered: mailController.backgroundSync = checked
+    }
+
     Menu {
       title: qsTr("Theme")
 
@@ -135,18 +144,15 @@ GXMainWindow {
   aboutDialog.description: qsTr("A mail client for GXDE, built on GNOME Online Accounts and Mailspring Sync.")
   aboutDialog.license: qsTr("GXDE Mail is released under the GPL-3.0.")
 
-  // Quitting was confirmed although a message was being sent.
-  property bool quitWhileSending: false
-
-  onClosing: close => {
-    if (mailController.sending && !quitWhileSending) {
-      close.accepted = false
-      quitDialog.open()
-    }
-  }
-
   Connections {
     target: mailController
+
+    // A notification of new mail was clicked.
+    function onActivateRequested() {
+      window.show()
+      window.raise()
+      window.requestActivate()
+    }
 
     function onSendFinished(id, sent, error) {
       if (sent)
@@ -328,30 +334,6 @@ GXMainWindow {
       id: toastTimer
 
       interval: 4000
-    }
-  }
-
-  Dialog {
-    id: quitDialog
-
-    width: 380
-    anchors.centerIn: Overlay.overlay
-    modal: true
-    title: qsTr("A message is still being sent")
-    standardButtons: Dialog.Cancel | Dialog.Ok
-    Component.onCompleted: {
-      standardButton(Dialog.Cancel).text = qsTr("Keep Open")
-      standardButton(Dialog.Ok).text = qsTr("Quit Anyway")
-    }
-    onAccepted: {
-      window.quitWhileSending = true
-      window.close()
-    }
-
-    contentItem: Label {
-      text: qsTr("If you quit now, it may not be sent.")
-      wrapMode: Text.Wrap
-      horizontalAlignment: Text.AlignLeft
     }
   }
 }

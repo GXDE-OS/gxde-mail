@@ -21,12 +21,13 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QStringList>
 #include <QUrl>
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
 #include "absl/log/initialize.h"
 #include "mail_controller/mail_controller.h"
-#include "src/controllers/message_editor.h"
+#include "src/mail_editor/message_editor.h"
 #include "src/translation_loader/translation_loader.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 
@@ -75,9 +76,16 @@ int main(int argc, char* argv[]) {
     return 1;
   }
 
-  // Show the cached mail first, then sync with the server; both run in the
-  // background so the window is up at once.
+  // The sync daemon keeps the cache in step with the servers; show what it
+  // has, and the mail it brings as it comes.
+  controller.Connect();
   controller.reload();
-  controller.refresh();
+
+  // Started from a notification of the daemon: --open-message ACCOUNT MESSAGE.
+  const QStringList arguments = QCoreApplication::arguments();
+  const qsizetype open = arguments.indexOf(QStringLiteral("--open-message"));
+  if (open >= 0 && open + 2 < arguments.size()) {
+    controller.openMessage(arguments.at(open + 1), arguments.at(open + 2));
+  }
   return QGuiApplication::exec();
 }

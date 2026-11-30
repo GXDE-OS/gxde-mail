@@ -15,34 +15,39 @@
  * Exposes GOA accounts, labels, messages, and bodies to QML.
  */
 
-#include "src/controllers/mail_controller.h"
-
-#include <mutex>
-
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDnsLookup>
 #include <QDateTime>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPointer>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QThread>
 #include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtConcurrent/QtConcurrent>
-#include <utility>
 
+#include <utility>
+#include <mutex>
+
+#include "src/utils/background_sync/background_sync.h"
 #include "src/utils/goa_account_handler/goa_account_handler.h"
 #include "src/utils/local_account_store/local_account_store.h"
 #include "src/utils/mail_providers/mail_providers.h"
+#include "src/mail_controller/mail_controller.h"
 
 namespace gxde {
 namespace mail {
@@ -51,6 +56,10 @@ namespace controllers {
 namespace {
 
 constexpr int kMaxMessagesPerLabel = 50;
+// How long the daemon gets to fetch a body that is not cached.
+constexpr qint64 kBodyTimeoutMs = 30 * 1000;
+// How long removing an account waits for the daemon to let go of it.
+constexpr int kReleaseAccountTimeoutMs = 10 * 1000;
 // Contacts offered when typing an address; the most used ones.
 constexpr int kMaxContacts = 5000;
 
@@ -82,11 +91,6 @@ QVariantMap ProviderToVariant(const utils::MailProvider& provider, bool known) {
   return result;
 }
 
-struct BodyFetchResult {
-  utils::MailsyncBody body;
-  QString error;
-};
-
 }  // namespace
 
 namespace {
@@ -107,14 +111,28 @@ MailController::MailController(QObject* parent) : QObject(parent) {
   online_accounts_timer_.setSingleShot(true);
   online_accounts_timer_.setInterval(800);
   connect(&online_accounts_timer_, &QTimer::timeout, this, [this]() {
-    const bool sync = std::exchange(online_accounts_sync_, false);
     const QString added = std::exchange(online_account_added_, QString());
     if (!added.isEmpty()) {
       select_account_id_ = added;
       emit onlineAccountAdded(added);
     }
-    StartLoad(sync);
+    StartLoad();
   });
+
+  // Mail came in, or went: reload what the daemon wrote to the cache.
+  reload_timer_.setSingleShot(true);
+  reload_timer_.setInterval(300);
+  connect(&reload_timer_, &QTimer::timeout, this, &MailController::StartLoad);
+  const auto reload_soon = [this]() {
+    if (!reload_timer_.isActive()) {
+      reload_timer_.start();
+    }
+  };
+  connect(&daemon_, &utils::DaemonClient::mailChanged, this, reload_soon);
+  connect(&daemon_, &utils::DaemonClient::errorsChanged, this, reload_soon);
+  connect(&daemon_, &utils::DaemonClient::connected, this, reload_soon);
+  connect(&daemon_, &utils::DaemonClient::sendFinished, this,
+          &MailController::FinishSend);
 
   // An account added, removed, or with its mail turned on or off.
   QDBusConnection bus = QDBusConnection::sessionBus();
@@ -138,8 +156,7 @@ void MailController::OnOnlineAccountsChanged(const QDBusMessage& message) {
     if (!interfaces.contains(QString::fromLatin1(kGoaMailInterface))) {
       return;
     }
-    // A new account: sync it, and show it.
-    online_accounts_sync_ = true;
+    // A new account: show it.
     online_account_added_ = path.section(u'/', -1);
   } else if (!arguments.at(1).toStringList().contains(
                  QString::fromLatin1(kGoaMailInterface))) {
@@ -158,10 +175,86 @@ bool MailController::openOnlineAccounts() {
 }
 
 MailController::~MailController() {
-  // Do not keep the application waiting for MailSync on quit.
+  // The daemon goes on sending; only the workers here stop.
   cancel_->store(true);
   load_future_.waitForFinished();
-  send_future_.waitForFinished();
+  body_future_.waitForFinished();
+}
+
+void MailController::Connect() {
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  if (bus.registerObject(QString::fromLatin1(utils::kAppPath), this,
+                         QDBusConnection::ExportScriptableSlots)) {
+    // Another window may have the name; this one gets it after that one.
+    bus.interface()->registerService(
+        QString::fromLatin1(utils::kAppService),
+        QDBusConnectionInterface::QueueService,
+        QDBusConnectionInterface::DontAllowReplacement);
+  }
+  utils::BackgroundSync::UpdateAutostart();
+  daemon_.EnsureRunning();
+}
+
+bool MailController::backgroundSync() const {
+  return utils::BackgroundSync::IsEnabled();
+}
+
+void MailController::setBackgroundSync(bool enabled) {
+  if (enabled == backgroundSync()) {
+    return;
+  }
+  QString error;
+  if (!utils::BackgroundSync::SetEnabled(enabled, &error)) {
+    SetStatus(error);
+  }
+  emit backgroundSyncChanged();
+}
+
+void MailController::OpenMessage(const QString& account_id,
+                                 const QString& message_id,
+                                 const QString& activation_token) {
+  // Lets the window come to the front on Wayland.
+  if (!activation_token.isEmpty()) {
+    qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+  }
+  openMessage(account_id, message_id);
+  emit activateRequested();
+}
+
+void MailController::openMessage(const QString& account_id,
+                                 const QString& message_id) {
+  opened_message_ = {account_id, message_id};
+  opening_message_ = true;
+  // The message may be newer than the mail loaded.
+  StartLoad();
+}
+
+void MailController::SelectOpenedMessage() {
+  if (!opening_message_ || load_in_progress_) {
+    return;
+  }
+  opening_message_ = false;
+  const auto& [account_id, message_id] = opened_message_;
+  for (int i = 0; i < static_cast<int>(account_entries_.size()); ++i) {
+    if (account_entries_[i].info.id == account_id) {
+      setAccountIndex(i);
+      break;
+    }
+  }
+  for (int i = 0; i < labels_.size(); ++i) {
+    if (labels_[i].toMap().value(QStringLiteral("role")).toString() ==
+        QStringLiteral("inbox")) {
+      setLabelIndex(i);
+      break;
+    }
+  }
+  for (int i = 0; i < messages_.size(); ++i) {
+    if (messages_[i].toMap().value(QStringLiteral("id")).toString() ==
+        message_id) {
+      setMessageIndex(i);
+      return;
+    }
+  }
 }
 
 QVariantList MailController::accounts() const { return accounts_; }
@@ -281,13 +374,10 @@ QString MailController::status() const { return status_; }
 bool MailController::busy() const { return busy_; }
 
 bool MailController::sending() const {
-  return sending_ || !send_queue_.empty();
+  return !sends_.isEmpty();
 }
 
 void MailController::setAccountIndex(int index) {
-  if (body_fetch_in_progress_) {
-    return;
-  }
   if (index < 0 || index >= static_cast<int>(account_entries_.size()) ||
       index == account_index_) {
     return;
@@ -298,9 +388,6 @@ void MailController::setAccountIndex(int index) {
 }
 
 void MailController::setLabelIndex(int index) {
-  if (body_fetch_in_progress_) {
-    return;
-  }
   if (index < 0 || index >= labels_.size() || index == label_index_) {
     return;
   }
@@ -310,9 +397,6 @@ void MailController::setLabelIndex(int index) {
 }
 
 void MailController::setMessageIndex(int index) {
-  if (body_fetch_in_progress_) {
-    return;
-  }
   if (index < 0 || index >= messages_.size() || index == message_index_) {
     return;
   }
@@ -322,18 +406,11 @@ void MailController::setMessageIndex(int index) {
 }
 
 void MailController::refresh() {
-  if (body_fetch_in_progress_) {
-    return;
-  }
-  StartLoad(true);
+  daemon_.Refresh();
+  StartLoad();
 }
 
-void MailController::reload() {
-  if (body_fetch_in_progress_) {
-    return;
-  }
-  StartLoad(false);
-}
+void MailController::reload() { StartLoad(); }
 
 void MailController::loadMoreMessages() {
   if (loading_more_ || !hasMoreMessages()) {
@@ -485,28 +562,16 @@ QVariantMap MailController::attachmentInfo(const QUrl& url) const {
   return result;
 }
 
-void MailController::StartLoad(bool sync) {
-  // MailSync is sending; the load follows (FinishSend).
-  if (sending_) {
-    pending_sync_ = pending_sync_ || sync;
-    return;
-  }
+void MailController::StartLoad() {
   if (load_in_progress_) {
-    // The running load may have read the accounts before what changed.
-    pending_sync_ = pending_sync_ || sync;
+    // The running load may have read the cache before what changed.
     pending_load_ = true;
     return;
   }
   load_in_progress_ = true;
-  syncing_ = sync;
   SetBusy(true);
-  SetStatus(sync ? tr("Syncing…")
-                 : tr("Loading cached mail…"));
-  // GOA gives account passwords and tokens only from an unlocked keyring.
-  WithKeyring([this, sync]() { RunLoad(sync); });
-}
+  SetStatus(tr("Loading cached mail…"));
 
-void MailController::RunLoad(bool sync) {
   // Status lines from the worker go through the event loop.
   QPointer<MailController> self(this);
   auto report = [self](const QString& status) {
@@ -526,69 +591,54 @@ void MailController::RunLoad(bool sync) {
             std::vector<AccountEntry> entries = watcher->result();
             watcher->deleteLater();
             load_in_progress_ = false;
-            syncing_ = false;
             ApplyEntries(std::move(entries));
-            StartNextSend();
-
-            if (pending_sync_ || pending_load_) {
-              const bool sync_next = std::exchange(pending_sync_, false);
-              pending_load_ = false;
-              StartLoad(sync_next);
+            if (std::exchange(pending_load_, false)) {
+              StartLoad();
             }
           });
-  load_future_ = QtConcurrent::run(&MailController::LoadEntries, sync,
-                                   cancel_, report);
+  load_future_ = QtConcurrent::run(&MailController::LoadEntries, cancel_,
+                                   report);
   watcher->setFuture(load_future_);
 }
 
 std::vector<MailController::AccountEntry> MailController::LoadEntries(
-    bool sync, std::shared_ptr<std::atomic_bool> cancel,
+    std::shared_ptr<std::atomic_bool> cancel,
     const std::function<void(const QString&)>& report) {
   std::vector<AccountEntry> entries;
 
   report(tr("Fetching GOA accounts…"));
   utils::GoaAccountHandler goa_handler;
   std::vector<models::AccountInfo> infos = goa_handler.FetchGOAAccounts();
-  // Then the accounts added in GXDE Mail.
+  // Then the accounts added in GXDE Mail; the daemon signs in to them, so
+  // their passwords stay in the keyring.
   QString local_error;
   std::vector<models::AccountInfo> local_infos =
-      utils::LocalAccountStore().Load(true, &local_error);
+      utils::LocalAccountStore().Load(false, &local_error);
   if (!local_error.isEmpty()) {
     qWarning().noquote() << local_error;
   }
   infos.insert(infos.end(), std::make_move_iterator(local_infos.begin()),
                std::make_move_iterator(local_infos.end()));
 
-  const QString mailsync_binary = utils::MailsyncHandler::FindMailsyncBinary();
+  const QVariantMap sync_errors = utils::DaemonClient::Errors();
   utils::MailsyncHandler mailsync_handler;
-
   for (const models::AccountInfo& info : infos) {
     if (cancel->load()) {
       break;
     }
     AccountEntry entry;
     entry.info = info;
+    entry.sync_error = sync_errors.value(info.id).toString();
 
-    const bool oauth2 = info.imap_auth_type == models::AuthType::kOauth2Auth;
-    const bool can_sync =
-        !mailsync_binary.isEmpty() &&
-        (oauth2 ? !info.account_path.isEmpty() : !info.password.isEmpty());
-    if (sync && can_sync) {
-      report(tr("Syncing %1…").arg(info.email));
-      QString sync_error;
-      mailsync_handler.FetchReceivedMessages(info, &sync_error, cancel.get());
-      if (!sync_error.isEmpty()) {
-        entry.sync_error = sync_error;
-      }
-    } else if (sync) {
-      entry.sync_error = mailsync_binary.isEmpty()
-                             ? tr("mailsync binary not found")
-                             : tr("credentials unavailable");
-    }
-
+    // A new account has no cache until the daemon synced it a while.
+    const bool synced = QFileInfo::exists(
+        utils::MailsyncHandler::DataDirectory(info) +
+        QStringLiteral("/edgehill.db"));
     QString labels_error;
-    entry.labels = mailsync_handler.FetchLabelsWithMessages(
-        info, kMaxMessagesPerLabel, &labels_error);
+    if (synced) {
+      entry.labels = mailsync_handler.FetchLabelsWithMessages(
+          info, kMaxMessagesPerLabel, &labels_error);
+    }
     if (!labels_error.isEmpty() && entry.sync_error.isEmpty()) {
       entry.sync_error = labels_error;
     }
@@ -684,13 +734,8 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
   emit messagesChanged();
   emit messageIndexChanged();
 
-  if (same_message) {
-    // The reader keeps showing the body; fetch it now if it waited for the
-    // sync.
-    if (body_fetch_pending_) {
-      LoadSelectedBody();
-    }
-  } else {
+  // The reader keeps showing the same message's body.
+  if (!same_message) {
     LoadSelectedBody();
   }
 
@@ -700,6 +745,7 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
                            .arg(accounts_.size())
                            .arg(labels_.size())
                            .arg(messages_.size());
+  SelectOpenedMessage();
 }
 
 void MailController::RebuildLabels() {
@@ -765,8 +811,12 @@ void MailController::RebuildMessages() {
 }
 
 void MailController::LoadSelectedBody() {
+  // Stop waiting for the body shown before.
+  if (body_cancel_) {
+    body_cancel_->store(true);
+    body_cancel_.reset();
+  }
   body_ = {};
-  body_fetch_pending_ = false;
   if (account_index_ < 0 ||
       account_index_ >= static_cast<int>(account_entries_.size()) ||
       message_index_ < 0 || message_index_ >= messages_.size()) {
@@ -782,10 +832,6 @@ void MailController::LoadSelectedBody() {
   QString error;
   body_ = mailsync_handler.FetchMessageBody(info, message_id, &error);
   if (error.isEmpty() && !body_.body.isEmpty()) {
-    qDebug().noquote() << QStringLiteral(
-                              "Selected message %1, cached body length %2")
-                              .arg(message_id)
-                              .arg(body_.body.size());
     emit selectedMessageChanged();
     return;
   }
@@ -794,94 +840,58 @@ void MailController::LoadSelectedBody() {
   body_.subject = message.value(QStringLiteral("subject")).toString();
   body_.from = message.value(QStringLiteral("from")).toString();
   body_.is_plaintext = true;
-
-  if (syncing_ || sending_) {
-    // MailSync is syncing this database, or sending; ApplyEntries() fetches
-    // the body once it is done.
-    body_fetch_pending_ = true;
-    body_.body = sending_ ? tr("Waiting for the message to be sent…")
-                          : tr("Waiting for the sync to finish…");
-    emit selectedMessageChanged();
-    return;
-  }
-  body_fetch_pending_ = false;
-
   body_.body = tr("Fetching message body…");
   emit selectedMessageChanged();
-
-  body_fetch_in_progress_ = true;
-  SetStatus(tr("Fetching message body…"));
-  WithKeyring([this, info, message_id]() {
-    FetchBodyFromServer(info, message_id);
-  });
+  FetchBody(info, message_id);
 }
 
-void MailController::FetchBodyFromServer(const models::AccountInfo& info,
-                                         const QString& message_id) {
-  QString token_url;
-  if (info.imap_auth_type == models::AuthType::kOauth2Auth) {
-    if (info.account_path.isEmpty()) {
-      body_fetch_in_progress_ = false;
-      SetStatus(tr("Ready"));
-      body_.body =
-          tr("GOA account has no D-Bus path for token refresh");
-      emit selectedMessageChanged();
-      return;
-    }
+void MailController::FetchBody(const models::AccountInfo& info,
+                               const QString& message_id) {
+  daemon_.FetchBodies(info.id, {message_id});
 
-    utils::GoaAccountHandler goa_handler;
-    const QString account_path = info.account_path;
-    token_server_ = std::make_unique<utils::GoaTokenServer>(
-        [goa_handler, account_path](int* expires_in) {
-          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
-        });
-    QString server_error;
-    if (!token_server_->Start(&server_error)) {
-      token_server_.reset();
-      body_fetch_in_progress_ = false;
-      SetStatus(tr("Ready"));
-      body_.body = tr("could not start the GOA token endpoint: %1")
-                       .arg(server_error);
-      emit selectedMessageChanged();
-      return;
-    }
-    token_url = token_server_->url();
-  }
-
-  auto* watcher = new QFutureWatcher<BodyFetchResult>(this);
-  connect(watcher, &QFutureWatcher<BodyFetchResult>::finished, this,
-          [this, watcher]() {
-            const BodyFetchResult result = watcher->result();
+  auto cancel = std::make_shared<std::atomic_bool>(false);
+  body_cancel_ = cancel;
+  auto* watcher = new QFutureWatcher<utils::MailsyncBody>(this);
+  connect(watcher, &QFutureWatcher<utils::MailsyncBody>::finished, this,
+          [this, watcher, cancel, account_id = info.id]() {
             watcher->deleteLater();
-            token_server_.reset();
-            body_fetch_in_progress_ = false;
-            SetStatus(tr("Ready"));
-
-            if (!result.error.isEmpty() || result.body.body.isEmpty()) {
-              body_.body =
-                  result.error.isEmpty()
-                      ? tr("message body is not cached yet")
-                      : result.error;
+            if (cancel->load()) {
+              return;
+            }
+            body_cancel_.reset();
+            utils::MailsyncBody body = watcher->result();
+            if (body.body.isEmpty()) {
+              // What keeps the account from syncing says more.
+              QString error = tr("timed out fetching the message body");
+              for (const AccountEntry& entry : account_entries_) {
+                if (entry.info.id == account_id && !entry.sync_error.isEmpty()) {
+                  error = entry.sync_error;
+                }
+              }
+              body_.body = error;
               body_.is_plaintext = true;
             } else {
-              body_ = result.body;
+              body_ = std::move(body);
             }
-            StartNextSend();
-
-            qDebug().noquote()
-                << QStringLiteral("Fetched body length %1, error: %2")
-                       .arg(body_.body.size())
-                       .arg(result.error);
             emit selectedMessageChanged();
           });
-
-  watcher->setFuture(QtConcurrent::run([info, message_id, token_url]() {
-    BodyFetchResult result;
+  body_future_ = QtConcurrent::run([info, message_id, cancel, quit = cancel_]() {
+    QElapsedTimer timer;
+    timer.start();
     utils::MailsyncHandler handler;
-    result.body = handler.FetchMessageBodyBlocking(info, message_id, token_url,
-                                                   30000, &result.error);
-    return result;
-  }));
+    while (!cancel->load() && !quit->load() &&
+           timer.elapsed() < kBodyTimeoutMs) {
+      QString error;
+      utils::MailsyncBody body =
+          handler.FetchMessageBody(info, message_id, &error);
+      if (!body.body.isEmpty()) {
+        return body;
+      }
+      QThread::msleep(300);
+    }
+    return utils::MailsyncBody{};
+  });
+  watcher->setFuture(body_future_);
 }
 
 QString MailController::send(int account_index, const QVariantMap& message) {
@@ -889,130 +899,41 @@ QString MailController::send(int account_index, const QVariantMap& message) {
       account_index >= static_cast<int>(account_entries_.size())) {
     return {};
   }
-  const auto addresses = [](const QVariant& value) {
-    std::vector<utils::MailsyncAddress> result;
-    for (const QVariant& item : value.toList()) {
-      const QVariantMap map = item.toMap();
-      utils::MailsyncAddress address{
-          map.value(QStringLiteral("name")).toString().trimmed(),
-          map.value(QStringLiteral("email")).toString().trimmed()};
-      if (!address.email.isEmpty()) {
-        result.push_back(std::move(address));
-      }
-    }
-    return result;
-  };
-
-  PendingSend pending;
-  pending.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  pending.info = account_entries_[account_index].info;
-  pending.message.to = addresses(message.value(QStringLiteral("to")));
-  pending.message.cc = addresses(message.value(QStringLiteral("cc")));
-  pending.message.bcc = addresses(message.value(QStringLiteral("bcc")));
-  pending.message.subject = message.value(QStringLiteral("subject")).toString();
-  pending.message.html = message.value(QStringLiteral("html")).toString();
+  QJsonObject json;
+  for (const char* key : {"to", "cc", "bcc"}) {
+    json.insert(QString::fromLatin1(key),
+                QJsonArray::fromVariantList(
+                    message.value(QString::fromLatin1(key)).toList()));
+  }
+  json.insert(QStringLiteral("subject"),
+              message.value(QStringLiteral("subject")).toString());
+  json.insert(QStringLiteral("html"),
+              message.value(QStringLiteral("html")).toString());
+  QJsonArray attachments;
   for (const QVariant& path :
        message.value(QStringLiteral("attachments")).toList()) {
-    pending.message.attachments.append(path.toString());
+    attachments.append(path.toString());
   }
+  json.insert(QStringLiteral("attachments"), attachments);
 
-  const QString id = pending.id;
-  send_queue_.push_back(std::move(pending));
+  const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  sends_.insert(id);
   emit sendingChanged();
-  StartNextSend();
+  daemon_.Send(id, account_entries_[account_index].info.id, json);
   return id;
-}
-
-void MailController::StartNextSend() {
-  if (sending_ || send_queue_.empty() || load_in_progress_ ||
-      body_fetch_in_progress_) {
-    return;
-  }
-  PendingSend next = std::move(send_queue_.front());
-  send_queue_.pop_front();
-  sending_ = true;
-  SetBusy(true);
-  SetStatus(tr("Sending…"));
-  WithKeyring([this, next]() { RunSend(next); });
-}
-
-void MailController::RunSend(PendingSend next) {
-  auto* watcher = new QFutureWatcher<SendResult>(this);
-  QString token_url;
-  if (next.info.imap_auth_type == models::AuthType::kOauth2Auth) {
-    if (next.info.account_path.isEmpty()) {
-      watcher->deleteLater();
-      FinishSend(next.id, false,
-                 tr("GOA account has no D-Bus path for token refresh"));
-      return;
-    }
-    // Lives as long as the send: the watcher owns it.
-    utils::GoaAccountHandler goa_handler;
-    const QString account_path = next.info.account_path;
-    auto* token_server = new utils::GoaTokenServer(
-        [goa_handler, account_path](int* expires_in) {
-          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
-        },
-        watcher);
-    QString server_error;
-    if (!token_server->Start(&server_error)) {
-      watcher->deleteLater();
-      FinishSend(next.id, false,
-                 tr("could not start the GOA token endpoint: %1")
-                     .arg(server_error));
-      return;
-    }
-    token_url = token_server->url();
-  }
-
-  const QString id = next.id;
-  connect(watcher, &QFutureWatcher<SendResult>::finished, this,
-          [this, watcher, id]() {
-            const SendResult result = watcher->result();
-            watcher->deleteLater();
-            FinishSend(id, result.sent, result.error);
-          });
-  send_future_ = QtConcurrent::run(
-      [info = next.info, message = std::move(next.message), token_url,
-       cancel = cancel_]() {
-        SendResult result;
-        // MailSync only retries quietly when GOA has no token for it, e.g.
-        // while the keyring is locked; find that out first.
-        if (info.imap_auth_type == models::AuthType::kOauth2Auth &&
-            utils::GoaAccountHandler()
-                .FetchOAuth2AccessToken(info.account_path, nullptr)
-                .isEmpty()) {
-          result.error = tr(
-              "GNOME Online Accounts could not sign in to the account; unlock "
-              "the keyring, or sign in again in the Online Accounts settings");
-          return result;
-        }
-        utils::MailsyncHandler handler;
-        result.sent = handler.SendMessageBlocking(info, message, token_url,
-                                                  &result.error, cancel.get());
-        return result;
-      });
-  watcher->setFuture(send_future_);
 }
 
 void MailController::FinishSend(const QString& id, bool sent,
                                 const QString& error) {
-  sending_ = false;
+  // Sent from another window, or before this one started.
+  if (!sends_.remove(id)) {
+    return;
+  }
   qInfo().noquote() << (sent ? QStringLiteral("Sent message %1").arg(id)
                              : QStringLiteral("Could not send message %1: %2")
                                    .arg(id, error));
   emit sendFinished(id, sent, error);
-  if (!send_queue_.empty()) {
-    StartNextSend();
-    return;
-  }
   emit sendingChanged();
-  SetBusy(false);
-  // Reads the sent message into Sent, and runs a sync asked for meanwhile.
-  const bool sync = pending_sync_;
-  pending_sync_ = false;
-  pending_load_ = false;
-  StartLoad(sync);
 }
 
 void MailController::guessServers(const QString& email) {
@@ -1138,9 +1059,10 @@ QString MailController::saveAccount(const QVariantMap& settings) {
               emit accountSaveFinished(request, result.saved, result.error,
                                        result.service, id);
               if (result.saved) {
-                // Show it, with its mail.
+                // The daemon syncs it; it shows, and its mail as it comes.
+                daemon_.ReloadAccounts();
                 select_account_id_ = id;
-                StartLoad(true);
+                StartLoad();
               }
             });
     watcher->setFuture(QtConcurrent::run([info, same_password]() mutable {
@@ -1190,11 +1112,6 @@ QString MailController::saveAccount(const QVariantMap& settings) {
 }
 
 QString MailController::removeAccount(const QString& id) {
-  // MailSync may be working on its data.
-  if (load_in_progress_ || sending_ || !send_queue_.empty() ||
-      body_fetch_in_progress_) {
-    return tr("Wait until the sync or the sending is done, then try again.");
-  }
   // From the store: an account just added may not be loaded yet.
   const utils::LocalAccountStore store;
   QString error;
@@ -1205,8 +1122,10 @@ QString MailController::removeAccount(const QString& id) {
     if (!store.Remove(id, &error)) {
       return error;
     }
+    // MailSync works on its data until the daemon stops it.
+    daemon_.ReloadAccountsAndWait(kReleaseAccountTimeoutMs);
     utils::MailsyncHandler::RemoveAccountData(info);
-    StartLoad(false);
+    StartLoad();
     return {};
   }
   return error.isEmpty() ? tr("This account is not one added in GXDE Mail.")

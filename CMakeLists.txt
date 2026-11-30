@@ -67,6 +67,39 @@ target_link_libraries(gxde_mail_translation_loader
     absl::strings
 )
 
+# What the mail window and the sync daemon share: the accounts, and MailSync.
+add_library(gxde_mail_core STATIC
+  src/models/account_configuration/account_configuration.cc
+  src/models/account_configuration/account_configuration.h
+  src/models/account_configuration/account_info.h
+  src/utils/background_sync/background_sync.cc
+  src/utils/background_sync/background_sync.h
+  src/utils/goa_account_handler/goa_account_handler.cc
+  src/utils/goa_account_handler/goa_account_handler.h
+  src/utils/keyring_unlocker/keyring_unlocker.cc
+  src/utils/keyring_unlocker/keyring_unlocker.h
+  src/utils/local_account_store/local_account_store.cc
+  src/utils/local_account_store/local_account_store.h
+  src/utils/mailsync_handler/goa_token_server/goa_token_server.cc
+  src/utils/mailsync_handler/goa_token_server/goa_token_server.h
+  src/utils/mailsync_handler/mailsync_handler.cc
+  src/utils/mailsync_handler/mailsync_handler.h
+  src/utils/misc/misc.cc
+  src/utils/misc/misc.h
+)
+target_include_directories(gxde_mail_core PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(gxde_mail_core
+  PUBLIC
+    Qt::Core
+    Qt::DBus
+    Qt::Gui
+    Qt::Network
+    Qt::Sql
+  PRIVATE
+    PkgConfig::LIBSECRET
+)
+
+# The mail window.
 add_executable(gxde_mail
   src/main.cc
   res/qml.qrc
@@ -76,29 +109,14 @@ add_executable(gxde_mail
   src/mail_controller/mail_controller.h
   src/mail_editor/message_editor.cc
   src/mail_editor/message_editor.h
-  src/models/account_configuration/account_configuration.cc
-  src/models/account_configuration/account_configuration.h
-  src/models/account_configuration/account_info.h
+  src/utils/daemon_client/daemon_client.cc
+  src/utils/daemon_client/daemon_client.h
   src/utils/exposure_watcher/exposure_watcher.cc
   src/utils/exposure_watcher/exposure_watcher.h
-  src/utils/goa_account_handler/goa_account_handler.cc
-  src/utils/goa_account_handler/goa_account_handler.h
-  src/utils/keyring_unlocker/keyring_unlocker.cc
-  src/utils/keyring_unlocker/keyring_unlocker.h
-  src/utils/local_account_store/local_account_store.cc
-  src/utils/local_account_store/local_account_store.h
   src/utils/mail_providers/mail_providers.cc
   src/utils/mail_providers/mail_providers.h
-  src/utils/mailsync_handler/goa_token_server/goa_token_server.cc
-  src/utils/mailsync_handler/goa_token_server/goa_token_server.h
-  src/utils/mailsync_handler/mailsync_handler.cc
-  src/utils/mailsync_handler/mailsync_handler.h
-  src/utils/misc/misc.cc
-  src/utils/misc/misc.h
 )
-
 target_link_libraries(gxde_mail
-  PkgConfig::LIBSECRET
   Qt::Concurrent
   Qt::Core
   Qt::DBus
@@ -109,9 +127,43 @@ target_link_libraries(gxde_mail
   Qt::QuickControls2
   Qt::Sql
   Qt::WebEngineQuick
+  gxde_mail_core
   gxde_mail_translation_loader
   absl::log
   absl::log_initialize
 )
 
-target_include_directories(gxde_mail PUBLIC ./)
+# The sync daemon: runs MailSync for every account and tells of new mail.
+add_executable(gxde_mail_daemon
+  src/mail_daemon/main.cc
+  res/translations.qrc
+  src/mail_daemon/account_sync/account_sync.cc
+  src/mail_daemon/account_sync/account_sync.h
+  src/mail_daemon/sync_daemon/sync_daemon.cc
+  src/mail_daemon/sync_daemon/sync_daemon.h
+)
+target_link_libraries(gxde_mail_daemon
+  Qt::Concurrent
+  Qt::Core
+  Qt::DBus
+  Qt::Sql
+  gxde_mail_core
+  gxde_mail_translation_loader
+  absl::log
+  absl::log_initialize
+)
+
+include(GNUInstallDirs)
+install(TARGETS gxde_mail gxde_mail_daemon
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES res/gxde-mail.desktop
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+# Starts the daemon at login; the setting in the window overrides it with an
+# entry in ~/.config/autostart.
+install(FILES res/gxde-mail-daemon.desktop
+  DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart)
+# Starts the daemon when the window calls it.
+configure_file(res/org.gxde.Mail.Daemon.service.in
+  org.gxde.Mail.Daemon.service @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.gxde.Mail.Daemon.service
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)

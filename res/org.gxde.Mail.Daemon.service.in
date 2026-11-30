@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.gxde.Mail.Daemon
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/gxde_mail_daemon

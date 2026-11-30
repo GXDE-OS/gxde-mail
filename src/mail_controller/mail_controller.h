@@ -21,18 +21,20 @@
 #include <QDBusMessage>
 #include <QFuture>
 #include <QObject>
+#include <QPair>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+
 #include <atomic>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <vector>
 
 #include "src/models/account_configuration/account_info.h"
-#include "src/utils/mailsync_handler/goa_token_server/goa_token_server.h"
+#include "src/utils/daemon_client/daemon_client.h"
 #include "src/utils/keyring_unlocker/keyring_unlocker.h"
 #include "src/utils/mailsync_handler/mailsync_handler.h"
 
@@ -42,6 +44,8 @@ namespace controllers {
 
 class MailController : public QObject {
   Q_OBJECT
+  // What the sync daemon calls on the session bus.
+  Q_CLASSINFO("D-Bus Interface", "org.gxde.Mail")
 
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
   Q_PROPERTY(QVariantList labels READ labels NOTIFY labelsChanged)
@@ -72,6 +76,10 @@ class MailController : public QObject {
   Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
   // GNOME Online Accounts' own window, gnome-online-accounts-gtk, is there.
   Q_PROPERTY(bool onlineAccountsAvailable READ onlineAccountsAvailable CONSTANT)
+  // The sync daemon receives mail, and tells of new messages, also while the
+  // window is closed; see utils::BackgroundSync.
+  Q_PROPERTY(bool backgroundSync READ backgroundSync WRITE setBackgroundSync
+                 NOTIFY backgroundSyncChanged)
 
  public:
   explicit MailController(QObject* parent = nullptr);
@@ -97,24 +105,40 @@ class MailController : public QObject {
   bool busy() const;
   bool sending() const;
 
+  bool backgroundSync() const;
   void setAccountIndex(int index);
   void setLabelIndex(int index);
   void setMessageIndex(int index);
+  void setBackgroundSync(bool enabled);
 
   /**
-   * @brief Fetches GOA accounts, syncs MailSync, and reloads the QML data.
-   *
-   * Runs in the background; the selection is kept when the data comes back.
-   * Asked for while another load runs, it starts once that one is done.
+   * @brief Takes the window's name on the session bus, by which the sync
+   *        daemon opens the messages it told of; with another window on it,
+   *        this one takes it once that one is gone.  Starts the daemon.
+   */
+  void Connect();
+
+  /**
+   * @brief Has the sync daemon sync every account now; the mail reloads as
+   *        it comes in.
    */
   Q_INVOKABLE void refresh();
 
   /**
-   * @brief Reloads accounts and labels from the MailSync cache without syncing.
+   * @brief Reloads accounts and labels from the MailSync cache.
    *
-   * Runs in the background, like refresh().
+   * Runs in the background; the selection is kept when the data comes back.
+   * Asked for while another load runs, it starts once that one is done.
    */
   Q_INVOKABLE void reload();
+
+  /**
+   * @brief Shows a message, e.g. one a notification told of: selects its
+   *        account and inbox, and it, once they are loaded.  An empty
+   *        @p message_id shows the newest.
+   */
+  Q_INVOKABLE void openMessage(const QString& account_id,
+                               const QString& message_id);
 
   /**
    * @brief Appends the next page of messages for the current label.
@@ -151,8 +175,9 @@ class MailController : public QObject {
    * @brief Queues a message to send from an account.
    *
    * @p message holds to, cc and bcc (lists of maps with name and email),
-   * subject, html and attachments (local paths).  Messages go out one at a
-   * time, once no sync runs; sendFinished() tells how it went.
+   * subject, html and attachments (local paths).  The sync daemon sends it,
+   * also when the window is closed meanwhile; sendFinished() tells how it
+   * went.
    *
    * @return An ID for sendFinished(), or an empty string when the account
    *         does not exist.
@@ -224,6 +249,15 @@ class MailController : public QObject {
   // GNOME Online Accounts got an account with mail; it shows after the
   // reload that follows.
   void onlineAccountAdded(const QString& accountId);
+  void backgroundSyncChanged();
+  // The window should come to the front.
+  void activateRequested();
+
+ public slots:
+  // A notification of the sync daemon was clicked; see openMessage().
+  Q_SCRIPTABLE void OpenMessage(const QString& account_id,
+                                const QString& message_id,
+                                const QString& activation_token);
 
  private slots:
   // ObjectManager signals of GNOME Online Accounts.
@@ -237,19 +271,17 @@ class MailController : public QObject {
   };
 
   /**
-   * @brief Starts loading the accounts on a worker thread.
-   * @param sync Whether MailSync syncs each account with its server first.
+   * @brief Starts loading the accounts and their mail on a worker thread.
    */
-  void StartLoad(bool sync);
-  // The rest of StartLoad(), once the keyring is unlocked.
-  void RunLoad(bool sync);
+  void StartLoad();
 
   /**
-   * @brief Fetches the GOA accounts and reads their labels; runs on a worker
+   * @brief Fetches the accounts, reads their labels from the MailSync cache
+   *        and asks the daemon what keeps them from syncing; runs on a worker
    *        thread.
    */
   static std::vector<AccountEntry> LoadEntries(
-      bool sync, std::shared_ptr<std::atomic_bool> cancel,
+      std::shared_ptr<std::atomic_bool> cancel,
       const std::function<void(const QString&)>& report);
 
   /**
@@ -260,12 +292,12 @@ class MailController : public QObject {
   void RebuildLabels();
   void RebuildMessages();
   void LoadSelectedBody();
-  // The rest of LoadSelectedBody() when the body is not cached.
-  void FetchBodyFromServer(const models::AccountInfo& info,
-                           const QString& message_id);
-  // Sends the next queued message, unless MailSync is busy with this data.
-  void StartNextSend();
+  // The rest of LoadSelectedBody() when the body is not cached: the daemon
+  // fetches it, and it is read once it is in the cache.
+  void FetchBody(const models::AccountInfo& info, const QString& message_id);
   void FinishSend(const QString& id, bool sent, const QString& error);
+  // Selects the message openMessage() was asked for, once it is loaded.
+  void SelectOpenedMessage();
 
   /**
    * @brief Runs @p then once the keyring GOA keeps credentials in is
@@ -281,20 +313,6 @@ class MailController : public QObject {
   QVariantMap LabelToVariant(const utils::MailsyncLabel& label) const;
   QVariantMap MessageToVariant(const utils::MailsyncMessage& message) const;
 
-  struct SendResult {
-    bool sent = false;
-    QString error;
-  };
-
-  struct PendingSend {
-    QString id;
-    models::AccountInfo info;
-    utils::MailsyncOutgoing message;
-  };
-
-  // The rest of StartNextSend(), once the keyring is unlocked.
-  void RunSend(PendingSend next);
-
   std::vector<AccountEntry> account_entries_;
   QVariantList accounts_;
   QVariantList labels_;
@@ -305,37 +323,35 @@ class MailController : public QObject {
   utils::MailsyncBody body_;
   QString status_;
   bool busy_ = false;
-  bool body_fetch_in_progress_ = false;
   bool loading_more_ = false;
   int messages_generation_ = 0;
-  // A load (and maybe a sync) runs on a worker thread.
+  // A load runs on a worker thread.
   bool load_in_progress_ = false;
-  bool syncing_ = false;
-  // refresh() was asked for while a load ran.
-  bool pending_sync_ = false;
   // A load was asked for while one ran.
   bool pending_load_ = false;
-  // The selected body is not cached; it is fetched once the sync is done, so
-  // two MailSync processes never work on one database.
-  bool body_fetch_pending_ = false;
-  // Tells the worker to stop waiting for MailSync, e.g. when quitting.
+  // Tells the workers to stop, e.g. when quitting.
   std::shared_ptr<std::atomic_bool> cancel_ =
       std::make_shared<std::atomic_bool>(false);
   QFuture<std::vector<AccountEntry>> load_future_;
-  // Messages to send, and whether one is being sent; MailSync works on one
-  // thing at a time so that no two processes share an account's database.
-  std::deque<PendingSend> send_queue_;
-  bool sending_ = false;
-  QFuture<SendResult> send_future_;
+  // Waits for the selected body to come into the cache; the flag gives up
+  // on it when another message is selected.
+  QFuture<utils::MailsyncBody> body_future_;
+  std::shared_ptr<std::atomic_bool> body_cancel_;
+  // The messages the daemon is sending, by ID.
+  QSet<QString> sends_;
+  utils::DaemonClient daemon_;
+  // The daemon tells of changes account by account; one reload follows.
+  QTimer reload_timer_;
   utils::KeyringUnlocker keyring_unlocker_;
   // The account to show after the next load, e.g. one just added.
   QString select_account_id_;
+  // The account and message openMessage() was asked for.
+  QPair<QString, QString> opened_message_;
+  bool opening_message_ = false;
   // Changes in GNOME Online Accounts come in bursts; one reload follows.
   QTimer online_accounts_timer_;
-  // The account to select after it, and whether one was added (to sync).
+  // The account to select after it.
   QString online_account_added_;
-  bool online_accounts_sync_ = false;
-  std::unique_ptr<utils::GoaTokenServer> token_server_;
 };
 
 }  // namespace controllers

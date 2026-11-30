@@ -52,14 +52,8 @@ namespace mail {
 namespace utils {
 namespace {
 
-constexpr int kDefaultSyncTimeoutMs = 15000;
 constexpr int kStartTimeoutMs = 5000;
-constexpr int kMigrateTimeoutMs = 30000;
 constexpr int kTerminateTimeoutMs = 2000;
-// Large attachments over a slow link take a while.
-constexpr int kSendTimeoutMs = 10 * 60 * 1000;
-// How long MailSync gets to record that a send was called off.
-constexpr int kCancelTimeoutMs = 3000;
 // Signing in to both servers of a new account.
 constexpr int kTestTimeoutMs = 90 * 1000;
 
@@ -324,16 +318,6 @@ QString PrepareLaunchableBinary(const QString& binary,
 }
 
 /**
- * @brief Reads the MailSync timeout, allowing tests to shorten it.
- */
-int SyncTimeoutMs() {
-  bool ok = false;
-  const int value =
-      qEnvironmentVariableIntValue("GXDE_MAILSYNC_TIMEOUT_MS", &ok);
-  return ok && value > 0 ? value : kDefaultSyncTimeoutMs;
-}
-
-/**
  * @brief Makes a database connection name unique to the calling thread.
  *
  * The controller reads the database from a worker thread while the GUI thread
@@ -342,25 +326,6 @@ int SyncTimeoutMs() {
 QString ThreadConnectionName(const QString& base) {
   return QStringLiteral("%1@%2").arg(base).arg(
       reinterpret_cast<quintptr>(QThread::currentThreadId()));
-}
-
-/**
- * @brief Records an error object written to MailSync's stdout.
- */
-void CaptureServiceError(const QByteArray& raw_line, QString* service_error) {
-  const QByteArray line = raw_line.trimmed();
-  if (line.isEmpty() || service_error == nullptr) {
-    return;
-  }
-
-  const QJsonDocument document = QJsonDocument::fromJson(line);
-  if (!document.isObject()) {
-    return;
-  }
-  const QJsonValue value = document.object().value(QStringLiteral("error"));
-  if (!value.isUndefined() && !value.isNull()) {
-    *service_error = value.toString();
-  }
 }
 
 /**
@@ -471,101 +436,6 @@ QString TaskErrorText(const QJsonObject& error) {
     text = QStringLiteral("%1 (%2)").arg(info, key);
   }
   return QStringLiteral("mailsync: %1").arg(text);
-}
-
-/**
- * @brief Reads Inbox messages from the SQLite database MailSync maintains.
- *
- * The delta stream is not sufficient here: a warm database does not re-emit
- * existing messages, and Gmail represents the Inbox as the @c \\Inbox label
- * rather than a folder role.
- */
-std::vector<MailsyncMessage> LoadMessagesFromDatabase(const QString& config_dir,
-                                                      const QString& account_id,
-                                                      QString* error) {
-  std::vector<MailsyncMessage> result;
-  const QString database_path = config_dir + QStringLiteral("/edgehill.db");
-  if (!QFileInfo::exists(database_path)) {
-    if (error != nullptr) {
-      *error = MailsyncHandler::tr("MailSync did not create a database");
-    }
-    return result;
-  }
-
-  const QString connection_name =
-      ThreadConnectionName(QStringLiteral("mailsync_%1").arg(account_id));
-  {
-    QSqlDatabase database =
-        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
-    database.setDatabaseName(database_path);
-    if (!database.open()) {
-      if (error != nullptr) {
-        *error = MailsyncHandler::tr("could not open the MailSync database: %1")
-                     .arg(database.lastError().text());
-      }
-    } else {
-      QHash<QString, QString> folder_roles;
-      QSqlQuery folder_query(database);
-      if (folder_query.exec(QStringLiteral("SELECT id, role FROM Folder"))) {
-        while (folder_query.next()) {
-          folder_roles.insert(folder_query.value(0).toString(),
-                              folder_query.value(1).toString());
-        }
-      }
-
-      QSqlQuery message_query(database);
-      if (!message_query.exec(QStringLiteral("SELECT data FROM Message"))) {
-        if (error != nullptr) {
-          *error = MailsyncHandler::tr("could not read messages: %1")
-                       .arg(message_query.lastError().text());
-        }
-      } else {
-        while (message_query.next()) {
-          const QJsonObject model =
-              QJsonDocument::fromJson(message_query.value(0).toByteArray())
-                  .object();
-          if (model.isEmpty()) {
-            continue;
-          }
-
-          bool in_inbox = false;
-          const QJsonArray labels =
-              model.value(QStringLiteral("labels")).toArray();
-          for (const QJsonValue& label : labels) {
-            if (label.toString().compare(QStringLiteral("\\Inbox"),
-                                         Qt::CaseInsensitive) == 0) {
-              in_inbox = true;
-              break;
-            }
-          }
-          if (!in_inbox) {
-            const QJsonObject folders =
-                model.value(QStringLiteral("folders")).toObject();
-            for (auto it = folders.constBegin(); it != folders.constEnd();
-                 ++it) {
-              if (folder_roles.value(it.key()) == QStringLiteral("inbox")) {
-                in_inbox = true;
-                break;
-              }
-            }
-          }
-          if (!in_inbox) {
-            continue;
-          }
-
-          result.push_back(MessageFromJson(model));
-        }
-      }
-      database.close();
-    }
-  }
-  QSqlDatabase::removeDatabase(connection_name);
-
-  std::sort(result.begin(), result.end(),
-            [](const MailsyncMessage& left, const MailsyncMessage& right) {
-              return left.date > right.date;
-            });
-  return result;
 }
 
 /**
@@ -999,644 +869,6 @@ MailsyncBody MailsyncHandler::FetchMessageBody(
   return LoadMessageBodyFromDatabase(config_dir, message_id, error);
 }
 
-MailsyncBody MailsyncHandler::FetchMessageBodyOnDemand(
-    const models::AccountInfo& account, const QString& message_id,
-    int timeout_ms, QString* error) {
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString config_dir = PrepareConfigDir(account);
-  if (config_dir.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("could not create the MailSync data directory");
-    }
-    return {};
-  }
-
-  MailsyncBody cached =
-      LoadMessageBodyFromDatabase(config_dir, message_id, error);
-  if (!cached.body.isEmpty()) {
-    return cached;
-  }
-  // "not cached yet" is the expected state that triggers the fetch below.
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString binary = FindMailsyncBinary();
-  if (binary.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr(
-          "mailsync binary not found; build lib/mailspring_sync or set "
-          "MAILSYNC_BIN");
-    }
-    return {};
-  }
-  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("GOA account has no IMAP or SMTP host");
-    }
-    return {};
-  }
-
-  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
-  if (oauth2 && account.account_path.isEmpty()) {
-    if (error != nullptr) {
-      *error =
-          QStringLiteral("GOA account has no D-Bus path for token refresh");
-    }
-    return {};
-  }
-  if (!oauth2 && account.password.isEmpty()) {
-    if (error != nullptr) {
-      *error = MissingPasswordError(account);
-    }
-    return {};
-  }
-
-  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
-  const QString account_json = BuildAccountJson(account);
-
-  std::unique_ptr<GoaTokenServer> token_server;
-  if (oauth2) {
-    GoaAccountHandler goa_handler;
-    const QString account_path = account.account_path;
-    token_server = std::make_unique<GoaTokenServer>(
-        [goa_handler, account_path](int* expires_in) {
-          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
-        });
-    QString server_error;
-    if (!token_server->Start(&server_error)) {
-      if (error != nullptr) {
-        *error = tr("could not start the GOA token endpoint: %1")
-                     .arg(server_error);
-      }
-      return {};
-    }
-  }
-
-  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
-  environment.insert(QStringLiteral("IDENTITY_SERVER"),
-                     QStringLiteral("http://127.0.0.1:9/unreachable"));
-  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"),
-                     QStringLiteral("1"));
-  if (token_server) {
-    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"),
-                       token_server->url());
-  }
-
-  QProcess sync;
-  sync.setProcessEnvironment(environment);
-  sync.setProcessChannelMode(QProcess::SeparateChannels);
-  sync.start(launchable,
-             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
-  if (!sync.waitForStarted(kStartTimeoutMs)) {
-    if (error != nullptr) {
-      *error = tr("could not start mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  sync.write(account_json.toUtf8());
-  sync.write("\nnull\n");
-  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-    if (error != nullptr) {
-      *error = tr("could not send the account to mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  QElapsedTimer timer;
-  timer.start();
-  QElapsedTimer send_timer;
-  send_timer.start();
-  QByteArray buffer;
-  QString service_error;
-  bool need_bodies_accepted = false;
-  MailsyncBody result;
-
-  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning) {
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-
-    QString body_error;
-    MailsyncBody candidate =
-        LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
-    if (!candidate.body.isEmpty()) {
-      result = candidate;
-      break;
-    }
-
-    if (!need_bodies_accepted && send_timer.elapsed() >= 2000) {
-      QJsonObject packet;
-      packet.insert(QStringLiteral("type"), QStringLiteral("need-bodies"));
-      QJsonArray ids;
-      ids.append(message_id);
-      packet.insert(QStringLiteral("ids"), ids);
-      sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
-      sync.waitForBytesWritten(kStartTimeoutMs);
-      send_timer.restart();
-    }
-
-    if (sync.waitForReadyRead(200)) {
-      buffer += sync.readAllStandardOutput();
-      int newline = -1;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const QByteArray line = buffer.left(newline).trimmed();
-        buffer.remove(0, newline + 1);
-        if (line.isEmpty()) {
-          continue;
-        }
-
-        const QJsonDocument document = QJsonDocument::fromJson(line);
-        if (!document.isObject()) {
-          continue;
-        }
-        const QJsonObject object = document.object();
-        if (object.value(QStringLiteral("type")).toString() ==
-                QStringLiteral("worker-state") &&
-            object.value(QStringLiteral("handled")).toString() ==
-                QStringLiteral("need-bodies") &&
-            object.value(QStringLiteral("interrupted")).toBool()) {
-          need_bodies_accepted = true;
-        }
-
-        const QJsonValue stream_error = object.value(QStringLiteral("error"));
-        if (!stream_error.isUndefined() && !stream_error.isNull()) {
-          service_error = stream_error.toString();
-        }
-      }
-    }
-  }
-
-  sync.terminate();
-  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-  }
-
-  if (result.body.isEmpty()) {
-    QString body_error;
-    result = LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
-  }
-  if (result.body.isEmpty()) {
-    if (error != nullptr) {
-      if (!service_error.isEmpty()) {
-        *error = QStringLiteral("mailsync: %1").arg(service_error);
-      } else {
-        *error = tr("timed out fetching the message body");
-      }
-    }
-    return {};
-  }
-  return result;
-}
-
-MailsyncBody MailsyncHandler::FetchMessageBodyBlocking(
-    const models::AccountInfo& account, const QString& message_id,
-    const QString& token_url, int timeout_ms, QString* error) {
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString config_dir = PrepareConfigDir(account);
-  if (config_dir.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("could not create the MailSync data directory");
-    }
-    return {};
-  }
-
-  MailsyncBody cached =
-      LoadMessageBodyFromDatabase(config_dir, message_id, error);
-  if (!cached.body.isEmpty()) {
-    return cached;
-  }
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString binary = FindMailsyncBinary();
-  if (binary.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr(
-          "mailsync binary not found; build lib/mailspring_sync or set "
-          "MAILSYNC_BIN");
-    }
-    return {};
-  }
-  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("GOA account has no IMAP or SMTP host");
-    }
-    return {};
-  }
-
-  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
-  if (oauth2 && token_url.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("no OAuth2 token endpoint was provided");
-    }
-    return {};
-  }
-  if (!oauth2 && account.password.isEmpty()) {
-    if (error != nullptr) {
-      *error = MissingPasswordError(account);
-    }
-    return {};
-  }
-
-  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
-  const QString account_json = BuildAccountJson(account);
-
-  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
-  environment.insert(QStringLiteral("IDENTITY_SERVER"),
-                     QStringLiteral("http://127.0.0.1:9/unreachable"));
-  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"),
-                     QStringLiteral("1"));
-  if (!token_url.isEmpty()) {
-    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"), token_url);
-  }
-
-  QProcess sync;
-  sync.setProcessEnvironment(environment);
-  sync.setProcessChannelMode(QProcess::SeparateChannels);
-  sync.start(launchable,
-             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
-  if (!sync.waitForStarted(kStartTimeoutMs)) {
-    if (error != nullptr) {
-      *error = tr("could not start mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  sync.write(account_json.toUtf8());
-  sync.write("\nnull\n");
-  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-    if (error != nullptr) {
-      *error = tr("could not send the account to mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  QElapsedTimer timer;
-  timer.start();
-  QElapsedTimer send_timer;
-  send_timer.start();
-  QByteArray buffer;
-  QString service_error;
-  bool need_bodies_accepted = false;
-  MailsyncBody result;
-
-  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning) {
-    QString body_error;
-    MailsyncBody candidate =
-        LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
-    if (!candidate.body.isEmpty()) {
-      result = candidate;
-      break;
-    }
-
-    if (!need_bodies_accepted && send_timer.elapsed() >= 2000) {
-      QJsonObject packet;
-      packet.insert(QStringLiteral("type"), QStringLiteral("need-bodies"));
-      QJsonArray ids;
-      ids.append(message_id);
-      packet.insert(QStringLiteral("ids"), ids);
-      sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
-      sync.waitForBytesWritten(kStartTimeoutMs);
-      send_timer.restart();
-    }
-
-    if (sync.waitForReadyRead(200)) {
-      buffer += sync.readAllStandardOutput();
-      int newline = -1;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const QByteArray line = buffer.left(newline).trimmed();
-        buffer.remove(0, newline + 1);
-        if (line.isEmpty()) {
-          continue;
-        }
-
-        const QJsonDocument document = QJsonDocument::fromJson(line);
-        if (!document.isObject()) {
-          continue;
-        }
-        const QJsonObject object = document.object();
-        if (object.value(QStringLiteral("type")).toString() ==
-                QStringLiteral("worker-state") &&
-            object.value(QStringLiteral("handled")).toString() ==
-                QStringLiteral("need-bodies") &&
-            object.value(QStringLiteral("interrupted")).toBool()) {
-          need_bodies_accepted = true;
-        }
-
-        const QJsonValue stream_error = object.value(QStringLiteral("error"));
-        if (!stream_error.isUndefined() && !stream_error.isNull()) {
-          service_error = stream_error.toString();
-        }
-      }
-    }
-  }
-
-  sync.terminate();
-  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-  }
-
-  if (result.body.isEmpty()) {
-    QString body_error;
-    result = LoadMessageBodyFromDatabase(config_dir, message_id, &body_error);
-  }
-  if (result.body.isEmpty()) {
-    if (error != nullptr) {
-      if (!service_error.isEmpty()) {
-        *error = QStringLiteral("mailsync: %1").arg(service_error);
-      } else {
-        *error = tr("timed out fetching the message body");
-      }
-    }
-    return {};
-  }
-  return result;
-}
-
-bool MailsyncHandler::SendMessageBlocking(const models::AccountInfo& account,
-                                          const MailsyncOutgoing& message,
-                                          const QString& token_url,
-                                          QString* error,
-                                          const std::atomic_bool* cancel) {
-  const auto fail = [error](const QString& text) {
-    if (error != nullptr) {
-      *error = text;
-    }
-    return false;
-  };
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString config_dir = PrepareConfigDir(account);
-  if (config_dir.isEmpty()) {
-    return fail(tr("could not create the MailSync data directory"));
-  }
-  // MailSync looks up the Sent folder in it.
-  if (!QFileInfo::exists(config_dir + QStringLiteral("/edgehill.db"))) {
-    return fail(tr("MailSync database not found; sync first"));
-  }
-  const QString binary = FindMailsyncBinary();
-  if (binary.isEmpty()) {
-    return fail(
-        tr("mailsync binary not found; build lib/mailspring_sync or set "
-           "MAILSYNC_BIN"));
-  }
-  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
-    return fail(tr("GOA account has no IMAP or SMTP host"));
-  }
-  const bool oauth2 = account.imap_auth_type == models::AuthType::kOauth2Auth;
-  if (oauth2 && token_url.isEmpty()) {
-    return fail(tr("no OAuth2 token endpoint was provided"));
-  }
-  if (!oauth2 && account.password.isEmpty()) {
-    return fail(MissingPasswordError(account));
-  }
-
-  QStringList staged_dirs;
-  const auto unstage = [&staged_dirs]() {
-    for (const QString& dir : staged_dirs) {
-      QDir(dir).removeRecursively();
-    }
-  };
-  QJsonArray files;
-  for (const QString& path : message.attachments) {
-    QString staged_dir;
-    QString stage_error;
-    const QJsonObject file =
-        StageAttachment(config_dir, account.id, path, &staged_dir, &stage_error);
-    if (file.isEmpty()) {
-      unstage();
-      return fail(stage_error);
-    }
-    staged_dirs.append(staged_dir);
-    files.append(file);
-  }
-
-  // The Message-ID, by which MailSync also finds the copy in Sent.
-  QString domain = account.email.section(u'@', 1);
-  if (domain.isEmpty()) {
-    domain = QStringLiteral("gxde-mail.localhost");
-  }
-  const QString header_message_id =
-      QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper() + u'@' +
-      domain;
-
-  QJsonObject from;
-  from.insert(QStringLiteral("email"), account.email);
-  // GOA may give the address as the name; "a@b" <a@b> helps no one.
-  if (!account.full_name.isEmpty() &&
-      account.full_name.compare(account.email, Qt::CaseInsensitive) != 0) {
-    from.insert(QStringLiteral("name"), account.full_name);
-  }
-
-  QJsonObject draft;
-  // A new model: MailSync reads the version of every model it builds.
-  draft.insert(QStringLiteral("v"), 0);
-  draft.insert(QStringLiteral("aid"), account.id);
-  draft.insert(QStringLiteral("hMsgId"), header_message_id);
-  draft.insert(QStringLiteral("subject"), message.subject);
-  draft.insert(QStringLiteral("body"), message.html);
-  draft.insert(QStringLiteral("plaintext"), false);
-  draft.insert(QStringLiteral("from"), QJsonArray{from});
-  draft.insert(QStringLiteral("to"), AddressesToJson(message.to));
-  draft.insert(QStringLiteral("cc"), AddressesToJson(message.cc));
-  draft.insert(QStringLiteral("bcc"), AddressesToJson(message.bcc));
-  draft.insert(QStringLiteral("replyTo"), QJsonArray());
-  draft.insert(QStringLiteral("files"), files);
-  draft.insert(QStringLiteral("metadata"), QJsonArray());
-
-  const QString task_id =
-      QStringLiteral("gxde-send-") + QUuid::createUuid().toString(QUuid::Id128);
-  QJsonObject task;
-  task.insert(QStringLiteral("__cls"), QStringLiteral("SendDraftTask"));
-  task.insert(QStringLiteral("id"), task_id);
-  task.insert(QStringLiteral("aid"), account.id);
-  task.insert(QStringLiteral("status"), QStringLiteral("local"));
-  task.insert(QStringLiteral("draft"), draft);
-
-  QJsonObject packet;
-  packet.insert(QStringLiteral("type"), QStringLiteral("queue-task"));
-  packet.insert(QStringLiteral("task"), task);
-
-  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
-  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
-  environment.insert(QStringLiteral("IDENTITY_SERVER"),
-                     QStringLiteral("http://127.0.0.1:9/unreachable"));
-  environment.insert(QStringLiteral("WORKER_STATE_EVENTS"), QStringLiteral("1"));
-  if (!token_url.isEmpty()) {
-    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"), token_url);
-  }
-
-  QProcess sync;
-  sync.setProcessEnvironment(environment);
-  sync.setProcessChannelMode(QProcess::SeparateChannels);
-  sync.start(launchable,
-             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
-  if (!sync.waitForStarted(kStartTimeoutMs)) {
-    unstage();
-    return fail(tr("could not start mailsync: %1").arg(sync.errorString()));
-  }
-  sync.write(BuildAccountJson(account).toUtf8());
-  sync.write("\nnull\n");
-  sync.write(QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n");
-  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-    unstage();
-    return fail(tr("could not send the account to mailsync: %1")
-                    .arg(sync.errorString()));
-  }
-
-  enum class Outcome { kWaiting, kDone, kNoConnection, kCancelled, kTimedOut };
-  Outcome outcome = Outcome::kWaiting;
-  // MailSync started handing the message to the server; it may be sent.
-  bool handed_over = false;
-  bool cancel_recorded = false;
-  QJsonObject task_error;
-  QString service_error;
-  QByteArray buffer;
-
-  // Reads MailSync's output; tells what happened to the task.
-  const auto read_output = [&]() {
-    buffer += sync.readAllStandardOutput();
-    int newline = -1;
-    while ((newline = buffer.indexOf('\n')) >= 0) {
-      const QByteArray line = buffer.left(newline).trimmed();
-      buffer.remove(0, newline + 1);
-      const QJsonObject object = QJsonDocument::fromJson(line).object();
-      if (object.isEmpty()) {
-        continue;
-      }
-      const QString type = object.value(QStringLiteral("type")).toString();
-      if (type == QStringLiteral("persist") &&
-          object.value(QStringLiteral("modelClass")).toString() ==
-              QStringLiteral("Task")) {
-        for (const QJsonValue& value :
-             object.value(QStringLiteral("modelJSONs")).toArray()) {
-          const QJsonObject model = value.toObject();
-          if (model.value(QStringLiteral("id")).toString() != task_id) {
-            continue;
-          }
-          handed_over = handed_over ||
-                        model.value(QStringLiteral("_performRemoteRan")).toBool();
-          cancel_recorded = cancel_recorded ||
-                            model.value(QStringLiteral("should_cancel")).toBool();
-          const QString status = model.value(QStringLiteral("status")).toString();
-          if (status == QStringLiteral("complete") ||
-              status == QStringLiteral("cancelled")) {
-            task_error = model.value(QStringLiteral("error")).toObject();
-            outcome = status == QStringLiteral("complete") ? Outcome::kDone
-                                                           : Outcome::kCancelled;
-          }
-        }
-      } else if (type == QStringLiteral("worker-state") &&
-                 object.value(QStringLiteral("state")).toString() ==
-                     QStringLiteral("sleeping") &&
-                 object.value(QStringLiteral("error")).toBool() &&
-                 !handed_over && outcome == Outcome::kWaiting) {
-        // A worker could not reach or sign in to the server, and waits
-        // minutes before trying again; the send would wait as long.
-        outcome = Outcome::kNoConnection;
-      }
-      const QJsonValue stream_error = object.value(QStringLiteral("error"));
-      if (stream_error.isString()) {
-        service_error = stream_error.toString();
-      }
-    }
-  };
-
-  QElapsedTimer timer;
-  timer.start();
-  while (outcome == Outcome::kWaiting && sync.state() != QProcess::NotRunning) {
-    if (cancel != nullptr && cancel->load()) {
-      outcome = Outcome::kCancelled;
-      break;
-    }
-    if (timer.elapsed() >= kSendTimeoutMs) {
-      outcome = Outcome::kTimedOut;
-      break;
-    }
-    if (sync.waitForReadyRead(200)) {
-      read_output();
-    }
-  }
-  if (sync.state() == QProcess::NotRunning) {
-    read_output();
-  }
-
-  // A task left queued would go out at the next sync, long after the person
-  // was told it failed; call it off first.
-  const bool finished = outcome == Outcome::kDone ||
-                        (outcome == Outcome::kCancelled && cancel_recorded);
-  if (!finished && sync.state() != QProcess::NotRunning) {
-    QJsonObject cancel_packet;
-    cancel_packet.insert(QStringLiteral("type"), QStringLiteral("cancel-task"));
-    cancel_packet.insert(QStringLiteral("taskId"), task_id);
-    sync.write(QJsonDocument(cancel_packet).toJson(QJsonDocument::Compact) +
-               "\n");
-    sync.waitForBytesWritten(kStartTimeoutMs);
-    QElapsedTimer cancel_timer;
-    cancel_timer.start();
-    while (!cancel_recorded && cancel_timer.elapsed() < kCancelTimeoutMs &&
-           sync.state() != QProcess::NotRunning) {
-      if (sync.waitForReadyRead(100)) {
-        read_output();
-      }
-    }
-  }
-
-  sync.terminate();
-  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-  }
-  unstage();
-
-  if (outcome == Outcome::kDone) {
-    if (task_error.isEmpty()) {
-      return true;
-    }
-    return fail(TaskErrorText(task_error));
-  }
-  if (handed_over) {
-    return fail(tr("it is not known whether the message was sent; look in the "
-                   "Sent folder before sending it again"));
-  }
-  switch (outcome) {
-    case Outcome::kNoConnection:
-      return fail(tr("could not connect to the mail server"));
-    case Outcome::kCancelled:
-      return fail(tr("sending was cancelled"));
-    case Outcome::kTimedOut:
-      return fail(tr("timed out sending the message"));
-    default:
-      return fail(service_error.isEmpty()
-                      ? tr("mailsync stopped before sending the message")
-                      : QStringLiteral("mailsync: %1").arg(service_error));
-  }
-}
-
 namespace {
 
 /**
@@ -1788,6 +1020,110 @@ QString MailsyncHandler::BodyAsPlainText(const MailsyncBody& body) {
   return document.toPlainText();
 }
 
+QString MailsyncHandler::AccountJson(const models::AccountInfo& account) {
+  return BuildAccountJson(account);
+}
+
+QString MailsyncHandler::DataDirectory(const models::AccountInfo& account) {
+  return PrepareConfigDir(account);
+}
+
+QString MailsyncHandler::LaunchableBinary(const QString& binary,
+                                          const QString& config_dir) {
+  return PrepareLaunchableBinary(binary, config_dir);
+}
+
+QString MailsyncHandler::CredentialsError(const models::AccountInfo& account) {
+  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
+    return tr("GOA account has no IMAP or SMTP host");
+  }
+  if (account.imap_auth_type == models::AuthType::kOauth2Auth) {
+    return account.account_path.isEmpty()
+               ? QStringLiteral("GOA account has no D-Bus path for token refresh")
+               : QString();
+  }
+  return account.password.isEmpty() ? MissingPasswordError(account) : QString();
+}
+
+QString MailsyncHandler::DescribeSyncError(const QString& service,
+                                           const QString& error) {
+  return error.startsWith(QStringLiteral("Error"))
+             ? DescribeTestFailure(service, error)
+             : QStringLiteral("mailsync: %1").arg(error);
+}
+
+QString MailsyncHandler::DescribeTaskError(const QJsonObject& error) {
+  return TaskErrorText(error);
+}
+
+QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
+                                           const MailsyncOutgoing& message,
+                                           const QString& config_dir,
+                                           QStringList* staged_dirs,
+                                           QString* error) {
+  const auto unstage = [staged_dirs]() {
+    for (const QString& dir : *staged_dirs) {
+      QDir(dir).removeRecursively();
+    }
+    staged_dirs->clear();
+  };
+  QJsonArray files;
+  for (const QString& path : message.attachments) {
+    QString staged_dir;
+    const QJsonObject file =
+        StageAttachment(config_dir, account.id, path, &staged_dir, error);
+    if (file.isEmpty()) {
+      unstage();
+      return {};
+    }
+    staged_dirs->append(staged_dir);
+    files.append(file);
+  }
+
+  // The Message-ID, by which MailSync also finds the copy in Sent.
+  QString domain = account.email.section(u'@', 1);
+  if (domain.isEmpty()) {
+    domain = QStringLiteral("gxde-mail.localhost");
+  }
+  const QString header_message_id =
+      QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper() + u'@' +
+      domain;
+
+  QJsonObject from;
+  from.insert(QStringLiteral("email"), account.email);
+  // GOA may give the address as the name; "a@b" <a@b> helps no one.
+  if (!account.full_name.isEmpty() &&
+      account.full_name.compare(account.email, Qt::CaseInsensitive) != 0) {
+    from.insert(QStringLiteral("name"), account.full_name);
+  }
+
+  QJsonObject draft;
+  // A new model: MailSync reads the version of every model it builds.
+  draft.insert(QStringLiteral("v"), 0);
+  draft.insert(QStringLiteral("aid"), account.id);
+  draft.insert(QStringLiteral("hMsgId"), header_message_id);
+  draft.insert(QStringLiteral("subject"), message.subject);
+  draft.insert(QStringLiteral("body"), message.html);
+  draft.insert(QStringLiteral("plaintext"), false);
+  draft.insert(QStringLiteral("from"), QJsonArray{from});
+  draft.insert(QStringLiteral("to"), AddressesToJson(message.to));
+  draft.insert(QStringLiteral("cc"), AddressesToJson(message.cc));
+  draft.insert(QStringLiteral("bcc"), AddressesToJson(message.bcc));
+  draft.insert(QStringLiteral("replyTo"), QJsonArray());
+  draft.insert(QStringLiteral("files"), files);
+  draft.insert(QStringLiteral("metadata"), QJsonArray());
+
+  QJsonObject task;
+  task.insert(QStringLiteral("__cls"), QStringLiteral("SendDraftTask"));
+  task.insert(QStringLiteral("id"),
+              QStringLiteral("gxde-send-") +
+                  QUuid::createUuid().toString(QUuid::Id128));
+  task.insert(QStringLiteral("aid"), account.id);
+  task.insert(QStringLiteral("status"), QStringLiteral("local"));
+  task.insert(QStringLiteral("draft"), draft);
+  return task;
+}
+
 QString MailsyncHandler::FindMailsyncBinary() {
   QStringList candidates;
   const QString from_env = qEnvironmentVariable("MAILSYNC_BIN");
@@ -1812,189 +1148,6 @@ QString MailsyncHandler::FindMailsyncBinary() {
     const QFileInfo info(candidate);
     if (info.isFile() && info.isExecutable()) {
       return info.absoluteFilePath();
-    }
-  }
-  return {};
-}
-
-std::vector<MailsyncMessage> MailsyncHandler::FetchReceivedMessages(
-    const models::AccountInfo& account, QString* error,
-    const std::atomic_bool* cancel) {
-  if (error != nullptr) {
-    error->clear();
-  }
-
-  const QString binary = FindMailsyncBinary();
-  if (binary.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr(
-          "mailsync binary not found; build lib/mailspring_sync or set "
-          "MAILSYNC_BIN");
-    }
-    return {};
-  }
-
-  if (account.imap_addr.isEmpty() || account.smtp_addr.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("GOA account has no IMAP or SMTP host");
-    }
-    return {};
-  }
-
-  const QString config_dir = PrepareConfigDir(account);
-  if (config_dir.isEmpty()) {
-    if (error != nullptr) {
-      *error = tr("could not create the MailSync data directory");
-    }
-    return {};
-  }
-  const QString launchable = PrepareLaunchableBinary(binary, config_dir);
-
-  const QString account_json = BuildAccountJson(account);
-  std::unique_ptr<GoaTokenServer> token_server;
-  if (account.imap_auth_type == models::AuthType::kOauth2Auth) {
-    if (account.account_path.isEmpty()) {
-      if (error != nullptr) {
-        *error =
-            QStringLiteral("GOA account has no D-Bus path for token refresh");
-      }
-      return {};
-    }
-    GoaAccountHandler goa_handler;
-    const QString account_path = account.account_path;
-    token_server = std::make_unique<GoaTokenServer>(
-        [goa_handler, account_path](int* expires_in) {
-          return goa_handler.FetchOAuth2AccessToken(account_path, expires_in);
-        });
-    QString server_error;
-    if (!token_server->Start(&server_error)) {
-      if (error != nullptr) {
-        *error = tr("could not start the GOA token endpoint: %1")
-                     .arg(server_error);
-      }
-      return {};
-    }
-  }
-
-  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  environment.insert(QStringLiteral("CONFIG_DIR_PATH"), config_dir);
-  environment.insert(QStringLiteral("IDENTITY_SERVER"),
-                     QStringLiteral("http://127.0.0.1:9/unreachable"));
-  if (token_server) {
-    environment.insert(QStringLiteral("MAILSYNC_OAUTH_TOKEN_URL"),
-                       token_server->url());
-  }
-
-  QProcess migrate;
-  migrate.setProcessEnvironment(environment);
-  migrate.setProcessChannelMode(QProcess::SeparateChannels);
-  migrate.start(launchable, QStringList{QStringLiteral("--mode"),
-                                        QStringLiteral("migrate")});
-  if (!migrate.waitForStarted(kStartTimeoutMs)) {
-    if (error != nullptr) {
-      *error = tr("could not start mailsync: %1")
-                   .arg(migrate.errorString());
-    }
-    return {};
-  }
-  if (!migrate.waitForFinished(kMigrateTimeoutMs)) {
-    migrate.kill();
-    migrate.waitForFinished(kTerminateTimeoutMs);
-    if (error != nullptr) {
-      *error = tr("mailsync migrate timed out");
-    }
-    return {};
-  }
-  if (migrate.exitStatus() != QProcess::NormalExit || migrate.exitCode() != 0) {
-    const QString stderr_text =
-        QString::fromUtf8(migrate.readAllStandardError()).trimmed();
-    if (error != nullptr) {
-      *error = tr("mailsync migrate failed: %1")
-                   .arg(stderr_text.left(500));
-    }
-    return {};
-  }
-
-  QProcess sync;
-  sync.setProcessEnvironment(environment);
-  sync.setProcessChannelMode(QProcess::SeparateChannels);
-  sync.start(launchable,
-             QStringList{QStringLiteral("--mode"), QStringLiteral("sync")});
-  if (!sync.waitForStarted(kStartTimeoutMs)) {
-    if (error != nullptr) {
-      *error = tr("could not start mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  sync.write(account_json.toUtf8());
-  sync.write("\nnull\n");
-  if (!sync.waitForBytesWritten(kStartTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-    if (error != nullptr) {
-      *error = tr("could not send the account to mailsync: %1")
-                   .arg(sync.errorString());
-    }
-    return {};
-  }
-
-  QString service_error;
-  QByteArray buffer;
-  QElapsedTimer timer;
-  timer.start();
-  const int timeout_ms = SyncTimeoutMs();
-
-  const auto cancelled = [cancel]() {
-    return cancel != nullptr && cancel->load();
-  };
-  while (timer.elapsed() < timeout_ms && sync.state() != QProcess::NotRunning &&
-         !cancelled()) {
-    QCoreApplication::processEvents();
-    if (!sync.waitForReadyRead(200)) {
-      continue;
-    }
-    buffer += sync.readAllStandardOutput();
-    int newline = -1;
-    while ((newline = buffer.indexOf('\n')) >= 0) {
-      CaptureServiceError(buffer.left(newline), &service_error);
-      buffer.remove(0, newline + 1);
-    }
-  }
-  CaptureServiceError(buffer, &service_error);
-
-  const bool exited_early = sync.state() == QProcess::NotRunning;
-  sync.terminate();
-  if (!sync.waitForFinished(kTerminateTimeoutMs)) {
-    sync.kill();
-    sync.waitForFinished(kTerminateTimeoutMs);
-  }
-
-  QString database_error;
-  std::vector<MailsyncMessage> messages =
-      LoadMessagesFromDatabase(config_dir, account.id, &database_error);
-  if (!messages.empty()) {
-    return messages;
-  }
-  if (!service_error.isEmpty()) {
-    if (error != nullptr) {
-      *error = QStringLiteral("mailsync: %1").arg(service_error);
-    }
-    return {};
-  }
-  if (!database_error.isEmpty()) {
-    if (error != nullptr) {
-      *error = database_error;
-    }
-    return {};
-  }
-  if (exited_early) {
-    const QString stderr_text =
-        QString::fromUtf8(sync.readAllStandardError()).trimmed();
-    if (error != nullptr) {
-      *error = tr("mailsync exited before syncing: %1")
-                   .arg(stderr_text.left(500));
     }
   }
   return {};

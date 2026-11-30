@@ -15,16 +15,16 @@
  * Rich text formatting for the message body of the compose window.
  */
 
-#include "src/controllers/message_editor.h"
+#include <QRegularExpression>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextList>
 
 #include <algorithm>
 #include <functional>
 #include <vector>
 
-#include <QRegularExpression>
-#include <QTextBlock>
-#include <QTextDocument>
-#include <QTextList>
+#include "src/mail_editor/message_editor.h"
 
 namespace gxde {
 namespace mail {

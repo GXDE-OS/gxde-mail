@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GXDE Mail
+Name[zh_CN]=GXDE 邮件
+Name[zh_HK]=GXDE 郵件
+Comment=Receives mail in the background and tells of new messages.
+Exec=gxde_mail_daemon
+Icon=internet-mail
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

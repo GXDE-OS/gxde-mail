@@ -18,11 +18,11 @@
 #ifndef SRC_UTILS_MAILSYNC_HANDLER_MAILSYNC_HANDLER_H_
 #define SRC_UTILS_MAILSYNC_HANDLER_MAILSYNC_HANDLER_H_
 
-#include <atomic>
-#include <vector>
-
 #include <QCoreApplication>
+#include <QJsonObject>
 #include <QStringList>
+
+#include <vector>
 
 #include "src/models/account_configuration/account_info.h"
 
@@ -97,19 +97,6 @@ class MailsyncHandler {
   explicit MailsyncHandler() = default;
 
   /**
-   * @brief Runs MailSync for one account and returns the messages it reported
-   *        in the Inbox.
-   * @param account The account to synchronise.
-   * @param error   Optional error output.
-   * @param cancel  Optional flag; setting it stops waiting for MailSync early.
-   * @return Received messages, newest first. Empty when MailSync is
-   *         unavailable or the account cannot be synchronised.
-   */
-  std::vector<MailsyncMessage> FetchReceivedMessages(
-      const models::AccountInfo& account, QString* error,
-      const std::atomic_bool* cancel = nullptr);
-
-  /**
    * @brief Reads labels and their messages from the MailSync database.
    * @param account The account whose database should be read.
    * @param max_messages_per_label Maximum messages per label; <= 0 means all.
@@ -153,51 +140,6 @@ class MailsyncHandler {
                                 const QString& message_id, QString* error);
 
   /**
-   * @brief Reads a message body, asking MailSync to fetch it from the server
-   *        when it is not in the local cache.
-   * @param account The account whose message should be read.
-   * @param message_id The message ID.
-   * @param timeout_ms Maximum time to wait for MailSync to fetch the body.
-   * @param error Optional error output.
-   * @return The body, or an empty body with @p error set on failure.
-   */
-  MailsyncBody FetchMessageBodyOnDemand(const models::AccountInfo& account,
-                                        const QString& message_id,
-                                        int timeout_ms, QString* error);
-
-  /**
-   * @brief Blocking body fetch intended for a background thread.
-   * @param account The account.
-   * @param message_id The message ID.
-   * @param token_url Local OAuth2 token endpoint URL, or empty for password
-   *                  accounts.
-   * @param timeout_ms Maximum time to wait for MailSync.
-   * @param error Optional error output.
-   * @return The fetched body, or an empty body with @p error set.
-   */
-  MailsyncBody FetchMessageBodyBlocking(const models::AccountInfo& account,
-                                        const QString& message_id,
-                                        const QString& token_url,
-                                        int timeout_ms, QString* error);
-
-  /**
-   * @brief Sends a message through MailSync, which also files it in the Sent
-   *        folder; blocks, so meant for a background thread.
-   * @param account The account to send from.
-   * @param message The message.
-   * @param token_url Local OAuth2 token endpoint URL, or empty for password
-   *                  accounts.
-   * @param error Set when the message was not sent.
-   * @param cancel Optional flag; setting it gives up on a message not yet
-   *               handed to the server.
-   * @return Whether the server took the message.
-   */
-  bool SendMessageBlocking(const models::AccountInfo& account,
-                           const MailsyncOutgoing& message,
-                           const QString& token_url, QString* error,
-                           const std::atomic_bool* cancel = nullptr);
-
-  /**
    * @brief Signs in to an account's IMAP and SMTP servers, as a check of its
    *        settings before it is saved; blocks for up to a minute or so.
    *
@@ -205,6 +147,56 @@ class MailsyncHandler {
    * data.
    */
   MailsyncTestResult TestAccountBlocking(const models::AccountInfo& account);
+
+  /**
+   * @brief The account as MailSync reads it on its standard input.
+   */
+  static QString AccountJson(const models::AccountInfo& account);
+
+  /**
+   * @brief Creates the account's MailSync data directory.
+   * @return Its path, or an empty string when it cannot be created.
+   */
+  static QString DataDirectory(const models::AccountInfo& account);
+
+  /**
+   * @brief A link to @p binary whose path contains "mailspring", as release
+   *        builds of MailSync refuse to run otherwise; @p binary itself when
+   *        the link cannot be made.
+   */
+  static QString LaunchableBinary(const QString& binary,
+                                  const QString& config_dir);
+
+  /**
+   * @brief Why MailSync cannot sign in to the account, e.g. no password in the
+   *        keyring; empty when it has what it needs.
+   */
+  static QString CredentialsError(const models::AccountInfo& account);
+
+  /**
+   * @brief Says an error MailSync reported, a MailCore error name such as
+   *        "ErrorAuthentication" or a message of its own, for the person.
+   */
+  static QString DescribeSyncError(const QString& service,
+                                   const QString& error);
+
+  /**
+   * @brief Says the error MailSync recorded on a failed send task.
+   */
+  static QString DescribeTaskError(const QJsonObject& error);
+
+  /**
+   * @brief Builds the SendDraftTask for a message, to queue with MailSync.
+   *
+   * The attachments are copied into the MailSync files directory, where the
+   * task reads them; remove @p staged_dirs once the task is done.
+   * @return The task, whose "id" names it; empty with @p error set when an
+   *         attachment cannot be read.
+   */
+  static QJsonObject BuildSendTask(const models::AccountInfo& account,
+                                   const MailsyncOutgoing& message,
+                                   const QString& config_dir,
+                                   QStringList* staged_dirs, QString* error);
 
   /**
    * @brief Converts a cached HTML body to plain text for terminal display.
