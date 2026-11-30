@@ -50,6 +50,18 @@ GXMainWindow {
     accountsWindow.requestActivate()
   }
 
+  property var signaturesWindow: null
+
+  function manageSignatures() {
+    if (!signaturesWindow) {
+      signaturesWindow = signaturesComponent.createObject(window)
+      signaturesWindow.closing.connect(() => window.signaturesWindow = null)
+    }
+    signaturesWindow.show()
+    signaturesWindow.raise()
+    signaturesWindow.requestActivate()
+  }
+
   function currentFolderTitle() {
     const index = mailController.labelIndex
     if (index < 0 || index >= mailController.labels.length)
@@ -91,6 +103,11 @@ GXMainWindow {
     MenuItem {
       text: qsTr("Accounts…")
       onTriggered: window.manageAccounts()
+    }
+
+    MenuItem {
+      text: qsTr("Signatures…")
+      onTriggered: window.manageSignatures()
     }
 
     // The daemon goes on receiving mail, and telling of it, with the window
@@ -163,7 +180,15 @@ GXMainWindow {
   Component {
     id: composeComponent
 
-    ComposeWindow { }
+    ComposeWindow {
+      onSignaturesRequested: window.manageSignatures()
+    }
+  }
+
+  Component {
+    id: signaturesComponent
+
+    SignaturesWindow { }
   }
 
   Component {

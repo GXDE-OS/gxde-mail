@@ -31,7 +31,6 @@ import QtQuick.Templates as T
 import GxdeMail
 
 import "."
-import "MailUtils.js" as MailUtils
 
 GXMainWindow {
   id: compose
@@ -51,12 +50,15 @@ GXMainWindow {
   // Of the message being sent; the window hides meanwhile, and comes back
   // should it fail.
   property string sendId: ""
+
+  property string signatureId: ""
+  property bool signatureChosen: false
   readonly property bool sending: sendId.length > 0
 
   readonly property bool hasContent: toField.count + ccField.count + bccField.count > 0
                                      || toField.editing || ccField.editing || bccField.editing
                                      || subjectField.text.trim().length > 0
-                                     || body.length > 0 || attachments.count > 0
+                                     || editor.hasText || attachments.count > 0
   // Addresses already in a row, so suggestions do not offer them again.
   readonly property var takenEmails: {
     const taken = {}
@@ -77,6 +79,8 @@ GXMainWindow {
 
   // The message went to MailSync to be sent, and the window hid.
   signal sendStarted()
+
+  signal signaturesRequested()
 
   function showNotice(text, warning) {
     notice.text = text
@@ -161,23 +165,16 @@ GXMainWindow {
       notice.text = ""
   }
 
-  function openLinkEditor() {
-    linkUrl.text = editor.link
-    linkText.text = ""
-    linkPopup.open()
-    linkUrl.forceActiveFocus()
+  // Puts the signature @p id under the message, in place of the one there;
+  // empty is none.
+  function useSignature(id) {
+    signatureId = id
+    editor.setSignature(id.length > 0 ? signatureManager.signatureHtml(id) : "")
   }
 
-  function applyLink() {
-    let url = linkUrl.text.trim()
-    if (url.length === 0)
-      return
-    // A bare address or host gets its scheme.
-    if (!/^[a-z][a-z0-9+.-]*:/i.test(url))
-      url = (MailUtils.isValidEmail(url) ? "mailto:" : "https://") + url
-    editor.insertLink(url, linkText.text)
-    linkPopup.close()
-    body.forceActiveFocus()
+  function useDefaultSignature() {
+    if (!signatureChosen)
+      useSignature(account ? signatureManager.defaultSignature(account.id, false) : "")
   }
 
   width: 760
@@ -196,9 +193,13 @@ GXMainWindow {
   titlebar.backgroundTransparent: true
   titlebar.menuVisible: false
 
-  onAccountIndexChanged: contacts = mailController.contacts(accountIndex)
+  onAccountIndexChanged: {
+    contacts = mailController.contacts(accountIndex)
+    useDefaultSignature()
+  }
   Component.onCompleted: {
     contacts = mailController.contacts(accountIndex)
+    useDefaultSignature()
     toField.focusInput()
   }
 
@@ -280,7 +281,7 @@ GXMainWindow {
   Shortcut {
     sequence: "Ctrl+K"
     enabled: body.activeFocus
-    onActivated: compose.openLinkEditor()
+    onActivated: linkPopup.edit()
   }
 
   FileDialog {
@@ -491,7 +492,7 @@ GXMainWindow {
             Layout.topMargin: 6
             Layout.bottomMargin: 2
             editor: editor
-            onLinkRequested: compose.openLinkEditor()
+            onLinkRequested: linkPopup.edit()
           }
 
           // The body.
@@ -625,76 +626,11 @@ GXMainWindow {
           }
         }
 
-        // Where a link is added or changed.
-        Popup {
+        LinkPopup {
           id: linkPopup
 
-          anchors.centerIn: parent
-          width: 380
-          padding: 16
-          modal: true
-          focus: true
-          onClosed: body.forceActiveFocus()
-
-          background: Rectangle {
-            radius: 10
-            color: MailStyle.dark ? "#2e2e31" : "#ffffff"
-            border.width: 1
-            border.color: MailStyle.border
-          }
-
-          contentItem: ColumnLayout {
-            spacing: 10
-
-            Label {
-              text: editor.link.length > 0 ? qsTr("Edit Link") : qsTr("Insert Link")
-              font.pixelSize: 15
-              font.weight: Font.DemiBold
-              color: MailStyle.text
-            }
-
-            TextField {
-              id: linkText
-
-              Layout.fillWidth: true
-              // A selection is linked as it is.
-              visible: editor.selectedText.length === 0
-              placeholderText: qsTr("Text to show")
-              selectByMouse: true
-              onAccepted: compose.applyLink()
-            }
-
-            TextField {
-              id: linkUrl
-
-              Layout.fillWidth: true
-              placeholderText: qsTr("Web address or mail address")
-              selectByMouse: true
-              onAccepted: compose.applyLink()
-            }
-
-            RowLayout {
-              Layout.fillWidth: true
-              Layout.topMargin: 4
-              spacing: 8
-
-              Item {
-                Layout.fillWidth: true
-              }
-
-              Button {
-                text: qsTr("Cancel")
-                onClicked: linkPopup.close()
-              }
-
-              Button {
-                text: qsTr("Apply")
-                highlighted: true
-                enabled: linkUrl.text.trim().length > 0
-                onClicked: compose.applyLink()
-              }
-            }
-          }
+          editor: editor
+          textArea: body
         }
       }
 
@@ -759,6 +695,58 @@ GXMainWindow {
           text: qsTr("Attach")
           toolTip: qsTr("Attach files; you can also drop them on this window")
           onClicked: fileDialog.open()
+        }
+
+        IconButton {
+          id: signatureButton
+
+          implicitHeight: 36
+          iconName: "document-edit"
+          fallbackIconName: "accessories-text-editor"
+          text: qsTr("Signature")
+          toolTip: qsTr("Choose a signature")
+          checked: signatureMenu.opened
+          onClicked: signatureMenu.popup(signatureButton, 0, -signatureMenu.implicitHeight - 4)
+
+          Menu {
+            id: signatureMenu
+
+            MenuItem {
+              text: qsTr("No Signature")
+              checkable: true
+              checked: compose.signatureId.length === 0
+              onTriggered: {
+                compose.signatureChosen = true
+                compose.useSignature("")
+              }
+            }
+
+            Instantiator {
+              model: signatureManager.signatures
+
+              delegate: MenuItem {
+                required property var modelData
+
+                text: modelData.name
+                checkable: true
+                checked: compose.signatureId === modelData.id
+                onTriggered: {
+                  compose.signatureChosen = true
+                  compose.useSignature(modelData.id)
+                }
+              }
+
+              onObjectAdded: (index, object) => signatureMenu.insertItem(index + 1, object)
+              onObjectRemoved: (index, object) => signatureMenu.removeItem(object)
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+              text: qsTr("Edit Signatures…")
+              onTriggered: compose.signaturesRequested()
+            }
+          }
         }
 
         Label {

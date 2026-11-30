@@ -86,6 +86,8 @@ add_library(gxde_mail_core STATIC
   src/utils/mailsync_handler/mailsync_handler.h
   src/utils/misc/misc.cc
   src/utils/misc/misc.h
+  src/utils/signature_store/signature_store.cc
+  src/utils/signature_store/signature_store.h
 )
 target_include_directories(gxde_mail_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(gxde_mail_core
@@ -109,6 +111,8 @@ add_executable(gxde_mail
   src/mail_controller/mail_controller.h
   src/mail_editor/message_editor.cc
   src/mail_editor/message_editor.h
+  src/mail_signature/signature_manager.cc
+  src/mail_signature/signature_manager.h
   src/utils/daemon_client/daemon_client.cc
   src/utils/daemon_client/daemon_client.h
   src/utils/exposure_watcher/exposure_watcher.cc

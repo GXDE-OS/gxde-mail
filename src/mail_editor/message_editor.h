@@ -25,6 +25,7 @@
 #include <QString>
 #include <QTextCharFormat>
 #include <QTextCursor>
+#include <QUrl>
 
 namespace gxde {
 namespace mail {
@@ -62,6 +63,8 @@ class MessageEditor : public QObject {
   // The link under the cursor, if any.
   Q_PROPERTY(QString link READ link NOTIFY formatChanged)
   Q_PROPERTY(QString selectedText READ selectedText NOTIFY selectionChanged)
+  // Whether anything but the signature has been written.
+  Q_PROPERTY(bool hasText READ hasText NOTIFY hasTextChanged)
 
  public:
   explicit MessageEditor(QObject* parent = nullptr);
@@ -83,6 +86,7 @@ class MessageEditor : public QObject {
   int listStyle() const;
   QString link() const;
   QString selectedText() const;
+  bool hasText() const;
 
   Q_INVOKABLE void setBold(bool bold);
   Q_INVOKABLE void setItalic(bool italic);
@@ -116,6 +120,20 @@ class MessageEditor : public QObject {
    */
   Q_INVOKABLE void clearFormatting();
 
+  /**
+   * @brief Inserts the image at the file URL @p url at the cursor, scaled
+   *        down to fit a message.
+   */
+  Q_INVOKABLE void insertImage(const QUrl& url);
+
+  /**
+   * @brief Puts the rich text @p html at the end of the message as its
+   *        signature, in place of the one there, or takes it away when empty.
+   *
+   * What was written around it stays as it is.
+   */
+  Q_INVOKABLE void setSignature(const QString& html);
+
   Q_INVOKABLE QString html() const;
   Q_INVOKABLE QString plainText() const;
 
@@ -124,6 +142,7 @@ class MessageEditor : public QObject {
   void cursorPositionChanged();
   void selectionChanged();
   void formatChanged();
+  void hasTextChanged();
 
  private:
   QTextDocument* document() const;

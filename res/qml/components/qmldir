@@ -7,7 +7,9 @@ FolderPane 1.0 FolderPane.qml
 FormatBar 1.0 FormatBar.qml
 IconButton 1.0 IconButton.qml
 LetterAvatar 1.0 LetterAvatar.qml
+LinkPopup 1.0 LinkPopup.qml
 MessagePane 1.0 MessagePane.qml
 ReaderPane 1.0 ReaderPane.qml
 RecipientField 1.0 RecipientField.qml
+SignaturesWindow 1.0 SignaturesWindow.qml
 SmoothScroller 1.0 SmoothScroller.qml

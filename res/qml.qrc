@@ -10,11 +10,13 @@
     <file>qml/components/FormatBar.qml</file>
     <file>qml/components/IconButton.qml</file>
     <file>qml/components/LetterAvatar.qml</file>
+    <file>qml/components/LinkPopup.qml</file>
     <file>qml/components/MailStyle.qml</file>
     <file>qml/components/MailUtils.js</file>
     <file>qml/components/MessagePane.qml</file>
     <file>qml/components/ReaderPane.qml</file>
     <file>qml/components/RecipientField.qml</file>
+    <file>qml/components/SignaturesWindow.qml</file>
     <file>qml/components/SmoothScroller.qml</file>
   </qresource>
 </RCC>

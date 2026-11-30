@@ -15,6 +15,7 @@
  * Rich text formatting for the message body of the compose window.
  */
 
+#include <QImageReader>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -31,6 +32,15 @@ namespace mail {
 namespace controllers {
 
 namespace {
+
+// Marks the blocks of the signature.
+constexpr int kSignatureProperty = QTextFormat::UserProperty + 1;
+// Images wider than this are shown, and sent, at this width.
+constexpr int kMaxImageWidth = 480;
+
+bool IsSignature(const QTextBlock& block) {
+  return block.blockFormat().boolProperty(kSignatureProperty);
+}
 
 QTextListFormat::Style ListFormatStyle(int style) {
   return style == 2 ? QTextListFormat::ListDecimal : QTextListFormat::ListDisc;
@@ -116,9 +126,12 @@ void MessageEditor::setTextDocument(QQuickTextDocument* document) {
     // Undo and redo change formats too.
     connect(current, &QTextDocument::contentsChanged, this,
             &MessageEditor::formatChanged);
+    connect(current, &QTextDocument::contentsChanged, this,
+            &MessageEditor::hasTextChanged);
   }
   emit textDocumentChanged();
   emit formatChanged();
+  emit hasTextChanged();
 }
 
 int MessageEditor::cursorPosition() const { return cursor_position_; }
@@ -397,6 +410,88 @@ void MessageEditor::clearFormatting() {
     typed_up_to_ = cursor_position_;
   }
   emit formatChanged();
+}
+
+bool MessageEditor::hasText() const {
+  QTextDocument* doc = document();
+  if (doc == nullptr) {
+    return false;
+  }
+  for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+    // An image is an object replacement character, which is not a space.
+    if (!IsSignature(block) && !block.text().trimmed().isEmpty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void MessageEditor::insertImage(const QUrl& url) {
+  if (document() == nullptr || !url.isValid()) {
+    return;
+  }
+  QTextImageFormat image;
+  image.setName(url.toString());
+  const QSize size = QImageReader(url.toLocalFile()).size();
+  if (size.width() > kMaxImageWidth) {
+    image.setWidth(kMaxImageWidth);
+    image.setHeight(size.height() * kMaxImageWidth / size.width());
+  }
+  QTextCursor cursor = Cursor();
+  cursor.insertImage(image);
+}
+
+void MessageEditor::setSignature(const QString& html) {
+  QTextDocument* doc = document();
+  if (doc == nullptr) {
+    return;
+  }
+  applying_ = true;
+  QTextCursor cursor(doc);
+  cursor.beginEditBlock();
+
+  // The signature there, with the line break and the empty line before it.
+  QTextBlock first = doc->begin();
+  while (first.isValid() && !IsSignature(first)) {
+    first = first.next();
+  }
+  if (first.isValid()) {
+    int start = first.position();
+    QTextBlock before = first.previous();
+    if (before.isValid()) {
+      start = before.position() + before.length() - 1;
+      if (before.text().isEmpty() && before.previous().isValid()) {
+        start = before.previous().position() + before.previous().length() - 1;
+      }
+    }
+    // The block the removal ends in gives its format to the one it starts in,
+    // which would make that one part of the signature.
+    const QTextBlock kept = doc->findBlock(start);
+    const QTextBlockFormat kept_format =
+        IsSignature(kept) ? QTextBlockFormat() : kept.blockFormat();
+    cursor.setPosition(start);
+    cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    cursor.setBlockFormat(kept_format);
+  }
+
+  if (!html.trimmed().isEmpty()) {
+    // An empty line, then the signature, in a format of its own.
+    cursor.movePosition(QTextCursor::End);
+    cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    const int signature_start = cursor.position();
+    cursor.insertHtml(html);
+    QTextBlockFormat mark;
+    mark.setProperty(kSignatureProperty, true);
+    for (QTextBlock block = doc->findBlock(signature_start); block.isValid();
+         block = block.next()) {
+      QTextCursor(block).mergeBlockFormat(mark);
+    }
+  }
+  cursor.endEditBlock();
+  applying_ = false;
+  emit hasTextChanged();
 }
 
 QString MessageEditor::html() const {

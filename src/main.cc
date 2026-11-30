@@ -28,6 +28,7 @@
 #include "absl/log/initialize.h"
 #include "mail_controller/mail_controller.h"
 #include "src/mail_editor/message_editor.h"
+#include "src/mail_signature/signature_manager.h"
 #include "src/translation_loader/translation_loader.h"
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 
@@ -66,10 +67,13 @@ int main(int argc, char* argv[]) {
       "GxdeMail", 1, 0, "ExposureWatcher");
 
   gxde::mail::controllers::MailController controller;
+  gxde::mail::controllers::SignatureManager signatures;
 
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty(QStringLiteral("mailController"),
                                            &controller);
+  engine.rootContext()->setContextProperty(QStringLiteral("signatureManager"),
+                                           &signatures);
   engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));
   qInfo() << "QML root objects:" << engine.rootObjects().size();
   if (engine.rootObjects().isEmpty()) {

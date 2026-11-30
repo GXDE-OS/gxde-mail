@@ -39,6 +39,7 @@
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QThread>
+#include <QUrl>
 #include <QUuid>
 #include <algorithm>
 #include <memory>
@@ -46,6 +47,7 @@
 
 #include "goa_token_server/goa_token_server.h"
 #include "src/utils/goa_account_handler/goa_account_handler.h"
+#include "src/utils/signature_store/signature_store.h"
 
 namespace gxde {
 namespace mail {
@@ -396,6 +398,64 @@ QJsonObject StageAttachment(const QString& config_dir, const QString& account_id
   file.insert(QStringLiteral("contentType"),
               QMimeDatabase().mimeTypeForFile(info).name());
   return file;
+}
+
+/**
+ * @brief Sends the signature images @p html shows along with the message, as
+ *        inline parts it refers to by Content-ID.
+ *
+ * Other local images are dropped: nothing but the signature images leaves
+ * this computer unasked, even should a pasted page refer to some other file.
+ */
+bool InlineSignatureImages(const QString& config_dir, const QString& account_id,
+                           QString* html, QJsonArray* files,
+                           QStringList* staged_dirs, QString* error) {
+  static const QRegularExpression image(QStringLiteral(R"(<img\b[^>]*>)"),
+                                        QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression source(
+      QStringLiteral(R"re(\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'))re"),
+      QRegularExpression::CaseInsensitiveOption);
+  QHash<QString, QString> content_ids;
+  QString result;
+  qsizetype copied_up_to = 0;
+  for (auto it = image.globalMatch(*html); it.hasNext();) {
+    const QRegularExpressionMatch tag = it.next();
+    const QRegularExpressionMatch src = source.match(tag.captured());
+    QString url = src.hasMatch() ? src.captured(1) + src.captured(2) : QString();
+    url.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    const QUrl parsed(url);
+    if (!parsed.isLocalFile()) {
+      continue;
+    }
+    result += html->mid(copied_up_to, tag.capturedStart() - copied_up_to);
+    copied_up_to = tag.capturedEnd();
+    const QString path = parsed.toLocalFile();
+    if (!SignatureStore::IsSignatureImage(path)) {
+      continue;
+    }
+    QString content_id = content_ids.value(path);
+    if (content_id.isEmpty()) {
+      QString staged_dir;
+      QJsonObject file =
+          StageAttachment(config_dir, account_id, path, &staged_dir, error);
+      if (file.isEmpty()) {
+        return false;
+      }
+      staged_dirs->append(staged_dir);
+      content_id = QUuid::createUuid().toString(QUuid::Id128) +
+                   QStringLiteral("@gxde-mail");
+      file.insert(QStringLiteral("contentId"), content_id);
+      files->append(file);
+      content_ids.insert(path, content_id);
+    }
+    QString rewritten = tag.captured();
+    rewritten.replace(src.capturedStart(), src.capturedLength(),
+                      QStringLiteral("src=\"cid:%1\"").arg(content_id));
+    result += rewritten;
+  }
+  result += html->mid(copied_up_to);
+  *html = result;
+  return true;
 }
 
 /**
@@ -1079,6 +1139,12 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
     staged_dirs->append(staged_dir);
     files.append(file);
   }
+  QString body = message.html;
+  if (!InlineSignatureImages(config_dir, account.id, &body, &files, staged_dirs,
+                             error)) {
+    unstage();
+    return {};
+  }
 
   // The Message-ID, by which MailSync also finds the copy in Sent.
   QString domain = account.email.section(u'@', 1);
@@ -1103,7 +1169,7 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
   draft.insert(QStringLiteral("aid"), account.id);
   draft.insert(QStringLiteral("hMsgId"), header_message_id);
   draft.insert(QStringLiteral("subject"), message.subject);
-  draft.insert(QStringLiteral("body"), message.html);
+  draft.insert(QStringLiteral("body"), body);
   draft.insert(QStringLiteral("plaintext"), false);
   draft.insert(QStringLiteral("from"), QJsonArray{from});
   draft.insert(QStringLiteral("to"), AddressesToJson(message.to));
