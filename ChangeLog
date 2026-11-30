@@ -1,5 +1,14 @@
 2026-11-30  CharOfString  <root@charofstring.cc>
 
+	* .github/workflows/openkylin-builder.yml: OK ci pipeline (MANUAL).
+
+	* res/icons/app/icon-512x512.png: Added PNG app icons.
+
+	* doc/screenshot.png, doc/screenshot_compose_email.png,
+	doc/screenshot_signature_manager.png: Update screenshots.
+
+	* arch/PKGBUILD: Archlinux build.
+
 	* arch/PKGBUILD, debian/changelog: 1.0.1-1.
 
 	* CMakeLists.txt, res/gxde-mail.desktop, src/main.cc,
