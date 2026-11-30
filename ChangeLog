@@ -1,0 +1,166 @@
+2026-11-29  CharOfString  <root@charofstring.cc>
+
+	* CMakeLists.txt, NOTICE, arch/PKGBUILD, cmake/GxdeMailGxtk.cmake,
+	debian/control, debian/copyright, debian/rules, src/main.cc: Handle
+	build for Deepin 25.
+
+	* CMakeLists.txt, NOTICE, README.md: Renamed NOTICES -> NOTICE.
+
+	* arch/PKGBUILD: Added Archlinux packaging.
+
+	* .github/workflows/program-builder.yml, .gitignore, CMakeLists.txt,
+	debian/control, debian/rules, lib/README.md, lib/make-mailsync: Added
+	CI pipeline for GXDE deb.
+
+	* res/qml/components/FolderPane.qml,
+	src/mail_controller/mail_controller.cc,
+	src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Decoded IMAP folder
+	names for display.
+
+	* build-deb: Added a deb-building script.
+
+	* debian/changelog, debian/control, debian/copyright,
+	debian/make-mailsync, debian/rules, debian/source/format,
+	lib/mailspring_sync/.github/, lib/mailspring_sync/Vendor/: Added back
+	missing files ignored by gitignore.
+
+	* .gitignore, CMakeLists.txt, lib/README.md, pre-bump,
+	res/qml/main.qml, res/translations/translation.conf, src/main.cc,
+	src/utils/mailsync_handler/mailsync_handler.cc: Added debian build.
+
+	* CMakeLists.txt, LICENSES/, NOTICES, README.md, res/, src/: Complete
+	open-source compliance tasks The GXDE Mail codebase has been relicensed
+	under GPL-3.0-or-later.
+
+	* CMakeLists.txt, res/, src/: Added icons for the application.
+
+	* CMakeLists.txt, res/qml.qrc, res/qml/, res/translations/,
+	src/mail_editor/, src/main.cc, src/utils/: Implemented mail signature
+	window.
+
+	* src/mail_signature/signature_manager.cc,
+	src/mail_signature/signature_manager.h: Implemented mail signature
+	store.
+
+	* src/utils/signature_store/signature_store.cc,
+	src/utils/signature_store/signature_store.h: Implemented mail signature
+	store.
+
+	* CMakeLists.txt, res/, src/: Added a sync daemon that receives mail in
+	the background and notifies of new messages.
+
+	* CMakeLists.txt, src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/mail_editor/message_editor.cc, src/mail_editor/message_editor.h,
+	src/main.cc: Cleaned repo.
+
+	* CMakeLists.txt: Updated build configuration.
+
+	* res/translations/translation.conf: Updated translation (By Claude
+	Opus 5.5).
+
+	* res/data.qrc, res/qml.qrc, res/qml/components/, res/qml/main.qml:
+	Added account manager.
+
+	* src/main.cc: Added a watcher tells QML back in sight so the Email
+	webview never blacks out.
+
+	* src/utils/exposure_watcher/exposure_watcher.cc,
+	src/utils/exposure_watcher/exposure_watcher.h: Added a watcher tells
+	QML back in sight so the Email webview never blacks out.
+
+	* src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Added error report on
+	sync failure.
+
+	* src/models/account_configuration/account_info.h: Added "none"
+	security type.
+
+	* src/controllers/mail_controller.cc,
+	src/controllers/mail_controller.h: Patched mail controller for account
+	settings.
+
+	* src/utils/local_account_store/local_account_store.cc,
+	src/utils/local_account_store/local_account_store.h,
+	src/utils/mail_providers/mail_providers.cc,
+	src/utils/mail_providers/mail_providers.h: Implemented local account
+	storage.
+
+	* res/gxde-mail.desktop, src/main.cc: Added icon to the project.
+
+	* CMakeLists.txt, res/qml/, res/translations/, src/controllers/,
+	src/utils/: Send mail through MailSync.
+
+	* CMakeLists.txt, res/qml.qrc, res/qml/, res/translations/,
+	src/controllers/, src/main.cc, src/utils/: Added compose window.
+
+	* CMakeLists.txt, res/qml/components/, res/qml/main.qml,
+	res/translations.qrc, res/translations/translation.conf,
+	src/controllers/mail_controller.cc, src/main.cc,
+	src/utils/mailsync_handler/: Added translation (AI translated).
+
+	* src/translation_loader/translation_loader.cc,
+	src/translation_loader/translation_loader.h: Added translation
+	framework reused from GXDE Roller.
+
+	* README.md: Updated licensing information.
+
+	* LICENSE: Renamed LICENSE->COPYING.
+
+	* .gitattributes: Ignore all files under lib for language stat.
+
+	* COPYING: Renamed LICENSE -> COPYING.
+
+	* CMakeLists.txt, lib/README.md, lib/abseil-cpp/,
+	src/translation_loader/: Vendored Abseil 20260817 LTS.
+
+	* res/qml.qrc, res/qml/components/, res/qml/main.qml,
+	src/controllers/mail_controller.cc, src/controllers/mail_controller.h,
+	src/main.cc, src/utils/mailsync_handler/: Enhanced main window UI by
+	reusing UI framework of GXDE AI See.
+
+	* CMakeLists.txt, res/qml.qrc, res/qml/main.qml,
+	src/controllers/mail_controller.cc, src/controllers/mail_controller.h,
+	src/main.cc, src/utils/mailsync_handler/: Implemented QML frontend.
+
+2026-11-28  CharOfString  <root@charofstring.cc>
+
+	* CMakeLists.txt,
+	src/utils/mailsync_handler/goa_token_server/goa_token_server.cc,
+	src/utils/mailsync_handler/goa_token_server/goa_token_server.h,
+	src/utils/mailsync_handler/mailsync_handler.cc: Cleaned repository.
+
+	* CMakeLists.txt, src/main.cc, src/models/account_configuration/,
+	src/utils/goa_account_handler/, src/utils/mailsync_handler/,
+	src/utils/misc/: Implemented GMail reader.
+
+	* lib/README.md, lib/mailspring_sync/MailSync/MailUtils.cpp,
+	lib/mailspring_sync/MailSync/Models/Account.cpp,
+	lib/mailspring_sync/MailSync/Models/Account.hpp,
+	lib/mailspring_sync/MailSync/NetworkRequestUtils.cpp,
+	lib/mailspring_sync/MailSync/main.cpp: Make vendored MailSync able to
+	handle GMail access token.
+
+	* CMakeLists.txt, src/utils/goa_account_handler/goa_account_handler.cc,
+	src/utils/goa_account_handler/goa_account_handler.h,
+	src/utils/misc/misc.cc, src/utils/misc/misc.h: Implemented GOA account
+	handler.
+
+	* .idea/codeStyles/Project.xml, .idea/editor.xml, CMakeLists.txt,
+	src/models/account_configuration/account_configuration.cc,
+	src/models/account_configuration/account_configuration.h,
+	src/models/account_configuration/account_info.h: Added email login
+	struct.
+
+	* .idea/, CMakeLists.txt, src/: Initialized empty CMake project.
+
+	* .clang-format: Updated clang format.
+
+	* .gitignore, .idea/.gitignore: Updated git ignore file preference.
+
+	* lib/README.md, lib/mailspring_sync/: Vendored mailspring sync.
+
+2026-11-28  Char0fString  <root@charofstring.cc>
+
+	* .gitignore, LICENSE, README.md: Initial commit.
