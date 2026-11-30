@@ -73,3 +73,8 @@ debian/*.debhelper.log
 debian/gxde-mail/
 debian/mailsync-build/
 obj-*/
+
+# Arch packaging
+arch/src/
+arch/pkg/
+arch/*.pkg.tar.*

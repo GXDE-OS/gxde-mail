@@ -75,7 +75,7 @@ following sequence was used in this workspace:
 The resulting binary is `lib/mailspring_sync/mailsync`. The app looks for it
 there, or at `MAILSYNC_BIN`.
 
-`debian/make-mailsync <build directory>` runs the same steps without writing
+`lib/make-mailsync <build directory>` runs the same steps without writing
 into the source tree, leaving the binary at `<build directory>/mailsync/mailsync`.
 Configuring GXDE Mail with `-DGXDE_MAIL_MAILSYNC=<that binary>` installs it to
 `libexec/gxde-mail/mailspring_sync`, with the time zone files it reads, where

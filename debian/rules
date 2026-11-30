@@ -17,7 +17,7 @@ override_dh_auto_configure:
 # MailSync is built first, from lib/mailspring_sync; GXDE Mail installs it to
 # /usr/libexec/gxde-mail/mailspring_sync.
 override_dh_auto_build:
-	debian/make-mailsync "$(MAILSYNC_BUILD)" $(JOBS)
+	lib/make-mailsync "$(MAILSYNC_BUILD)" $(JOBS)
 	dh_auto_build
 
 # The license of GXDE Mail is in debian/copyright.

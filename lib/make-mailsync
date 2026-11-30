@@ -2,7 +2,7 @@
 # Builds mailsync from lib/mailspring_sync, following lib/README.md, without
 # writing into the source tree.
 #
-#   debian/make-mailsync <build directory> [jobs]
+#   lib/make-mailsync <build directory> [jobs]
 #
 # Run from the top of the source tree. The program ends up at
 # <build directory>/mailsync/mailsync.

@@ -11,7 +11,7 @@ Build-Depends:
  qt6-svg-dev,
  qt6-webengine-dev,
  libsecret-1-dev,
-# MailSync (debian/make-mailsync)
+# MailSync (lib/make-mailsync)
  autoconf,
  automake,
  libtool,

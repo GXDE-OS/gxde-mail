@@ -189,7 +189,7 @@ set(GXDE_MAIL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/gxde-mail)
 install(FILES COPYING NOTICES DESTINATION ${GXDE_MAIL_DOCDIR})
 install(DIRECTORY LICENSES DESTINATION ${GXDE_MAIL_DOCDIR})
 
-# A MailSync built apart (debian/make-mailsync, or lib/README.md): installed
+# A MailSync built apart (lib/make-mailsync, or lib/README.md): installed
 # with the time zone files it reads from beside it.
 set(GXDE_MAIL_MAILSYNC "" CACHE FILEPATH "MailSync program to install")
 if(GXDE_MAIL_MAILSYNC)
