@@ -29,6 +29,7 @@
 #include "src/controllers/mail_controller.h"
 #include "src/controllers/message_editor.h"
 #include "src/translation_loader/translation_loader.h"
+#include "src/utils/exposure_watcher/exposure_watcher.h"
 
 int main(int argc, char* argv[]) {
   absl::InitializeLog();
@@ -61,6 +62,8 @@ int main(int argc, char* argv[]) {
 
   qmlRegisterType<gxde::mail::controllers::MessageEditor>(
       "GxdeMail", 1, 0, "MessageEditor");
+  qmlRegisterType<gxde::mail::utils::ExposureWatcher>(
+      "GxdeMail", 1, 0, "ExposureWatcher");
 
   gxde::mail::controllers::MailController controller;
 
