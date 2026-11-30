@@ -22,6 +22,7 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
+#include <QDBusReply>
 #include <QDnsLookup>
 #include <QDateTime>
 #include <QDebug>
@@ -183,16 +184,28 @@ MailController::~MailController() {
   body_future_.waitForFinished();
 }
 
-void MailController::Connect() {
+bool MailController::Claim() {
   QDBusConnection bus = QDBusConnection::sessionBus();
-  if (bus.registerObject(QString::fromLatin1(utils::kAppPath), this,
-                         QDBusConnection::ExportScriptableSlots)) {
-    // Another window may have the name; this one gets it after that one.
-    bus.interface()->registerService(
-        QString::fromLatin1(utils::kAppService),
-        QDBusConnectionInterface::QueueService,
-        QDBusConnectionInterface::DontAllowReplacement);
+  if (!bus.isConnected()) {
+    return true;
   }
+
+  const QString path = QString::fromLatin1(utils::kAppPath);
+  bus.registerObject(path, this, QDBusConnection::ExportScriptableSlots);
+  const QDBusReply<QDBusConnectionInterface::RegisterServiceReply> reply =
+      bus.interface()->registerService(
+          QString::fromLatin1(utils::kAppService),
+          QDBusConnectionInterface::DontQueueService,
+          QDBusConnectionInterface::DontAllowReplacement);
+  if (reply.isValid() &&
+      reply.value() == QDBusConnectionInterface::ServiceNotRegistered) {
+    bus.unregisterObject(path);
+    return false;
+  }
+  return true;
+}
+
+void MailController::Connect() {
   utils::BackgroundSync::UpdateAutostart();
   daemon_.EnsureRunning();
 }
@@ -220,6 +233,14 @@ void MailController::OpenMessage(const QString& account_id,
     qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
   }
   openMessage(account_id, message_id);
+  emit activateRequested();
+}
+
+void MailController::Activate(const QString& activation_token) {
+  // Lets the window come to the front on Wayland.
+  if (!activation_token.isEmpty()) {
+    qputenv("XDG_ACTIVATION_TOKEN", activation_token.toUtf8());
+  }
   emit activateRequested();
 }
 

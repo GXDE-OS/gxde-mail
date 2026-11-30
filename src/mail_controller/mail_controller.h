@@ -117,8 +117,16 @@ class MailController : public QObject {
 
   /**
    * @brief Takes the window's name on the session bus, by which the sync
-   *        daemon opens the messages it told of; with another window on it,
-   *        this one takes it once that one is gone.  Starts the daemon.
+   *        daemon opens the messages it told of, and which keeps GXDE Mail to
+   *        one window.
+   *
+   * @return false when another window has it: this one is to hand it what
+   *         it was started for, and end.  True without a session bus.
+   */
+  bool Claim();
+
+  /**
+   * @brief Starts the sync daemon.
    */
   void Connect();
 
@@ -271,6 +279,8 @@ class MailController : public QObject {
   Q_SCRIPTABLE void OpenMessage(const QString& account_id,
                                 const QString& message_id,
                                 const QString& activation_token);
+  // GXDE Mail was started again while this window runs.
+  Q_SCRIPTABLE void Activate(const QString& activation_token);
   // A mailto: link was opened with GXDE Mail while this window runs; see
   // compose().
   Q_SCRIPTABLE void Compose(const QString& link,
