@@ -37,6 +37,7 @@
 #include "src/utils/exposure_watcher/exposure_watcher.h"
 #include "src/utils/mail_icon_provider/mail_icon_provider.h"
 #include "src/utils/mailto/mailto.h"
+#include "src/utils/online_sign_in/online_sign_in.h"
 #include "src/utils/quit_watcher/quit_watcher.h"
 
 namespace {
@@ -169,6 +170,7 @@ int main(int argc, char* argv[]) {
   }
   gxde::mail::controllers::SignatureManager signatures;
   gxde::mail::utils::QuitWatcher quit_watcher;
+  gxde::mail::utils::OnlineSignIn online_sign_in;
 
   QQmlApplicationEngine engine;
 #ifdef GXDE_MAIL_QML_DIR
@@ -182,6 +184,8 @@ int main(int argc, char* argv[]) {
                                            &signatures);
   engine.rootContext()->setContextProperty(QStringLiteral("quitWatcher"),
                                            &quit_watcher);
+  engine.rootContext()->setContextProperty(QStringLiteral("onlineSignIn"),
+                                           &online_sign_in);
   engine.rootContext()->setContextProperty(QStringLiteral("themeMailIcon"),
                                            theme_mail_icon);
   engine.load(QUrl(QStringLiteral("qrc:/qml/main.qml")));

@@ -18,6 +18,7 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | --- | --- | --- |
 | `account_pop_up_menu_chevron_up.svg` | `chevron-up` | outline |
 | `add.svg` | `plus` | outline |
+| `add_online_account.svg` | `user-plus` | outline |
 | `add_link.svg` | `link-plus` | outline |
 | `all_mail.svg` | `archive` | outline |
 | `attachment.svg` | `paperclip` | outline |
@@ -32,6 +33,7 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | `draft.svg` | `pencil-ruler` | outline |
 | `font_color_base.svg` | `letter-a` | outline |
 | `goa_connector.svg` | `plug-connected` | outline |
+| `google_account.svg` | `brand-google` | outline |
 | `important_email.svg` | `label-important` | outline |
 | `inbox.svg` | `inbox` | outline |
 | `indent_decrease.svg` | `indent-decrease` | outline |
@@ -40,6 +42,7 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | `italic.svg` | `italic` | outline |
 | `list_number.svg` | `list-numbers` | outline |
 | `mail_opened.svg` | `mail-opened` | outline |
+| `outlook_account.svg` | `brand-windows` | outline |
 | `search.svg` | `search` | outline |
 | `sent_email.svg` | `send` | outline |
 | `signature.svg` | `signature` | outline |
@@ -49,3 +52,4 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | `sync_email.svg` | `refresh` | outline |
 | `underline.svg` | `underline` | outline |
 | `unread.svg` | `mail` | outline |
+| `work_account.svg` | `briefcase` | outline |

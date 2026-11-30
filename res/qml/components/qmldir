@@ -11,6 +11,7 @@ LetterAvatar 1.0 LetterAvatar.qml
 LinkPopup 1.0 LinkPopup.qml
 MailIcon 1.0 MailIcon.qml
 MessagePane 1.0 MessagePane.qml
+OnlineSignInPage 1.0 OnlineSignInPage.qml
 ReaderPane 1.0 ReaderPane.qml
 RecipientField 1.0 RecipientField.qml
 SignaturesWindow 1.0 SignaturesWindow.qml

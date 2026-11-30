@@ -31,6 +31,8 @@ GXMainWindow {
 
   property string selectedId: ""
   property bool adding: false
+  // Adding a Google or Outlook account (OnlineSignInPage).
+  property bool signingIn: false
   property string addedEmail: ""
   property string addedId: ""
 
@@ -44,15 +46,25 @@ GXMainWindow {
 
   function select(id) {
     adding = false
+    signingIn = false
     selectedId = id
     editor.load(selected && selected.local ? mailController.accountSettings(id) : null)
   }
 
   function startAdding() {
     selectedId = ""
+    signingIn = false
     adding = true
     editor.load(null)
     editor.focusFirst()
+  }
+
+  // kind: as OnlineSignInPage's, or "" to keep the one chosen.
+  function startSigningIn(kind) {
+    selectedId = ""
+    adding = false
+    signingIn = true
+    signInPage.choose(kind || signInPage.kind)
   }
 
   width: 860
@@ -75,11 +87,18 @@ GXMainWindow {
   Component.onCompleted: {
     if (mailController.accounts.length > 0)
       select(mailController.accounts[Math.max(0, mailController.accountIndex)].id)
+    else if (onlineSignIn.available)
+      startSigningIn("")
     else
       startAdding()
   }
 
-  onClosing: Qt.callLater(accountsWindow.destroy)
+  onClosing: {
+    // Nobody is left to finish it, and GNOME's own sign-in would wait.
+    if (onlineSignIn.state === "browser")
+      onlineSignIn.cancel()
+    Qt.callLater(accountsWindow.destroy)
+  }
 
   Connections {
     target: mailController
@@ -104,7 +123,8 @@ GXMainWindow {
         }
       }
       // The shown account went away, e.g. removed.
-      if (!accountsWindow.adding && accountsWindow.selected === null) {
+      if (!accountsWindow.adding && !accountsWindow.signingIn
+          && accountsWindow.selected === null) {
         if (mailController.accounts.length > 0)
           accountsWindow.select(mailController.accounts[0].id)
         else
@@ -203,6 +223,7 @@ GXMainWindow {
               required property var modelData
 
               readonly property bool current: !accountsWindow.adding
+                                              && !accountsWindow.signingIn
                                               && modelData.id === accountsWindow.selectedId
 
               width: ListView.view.width
@@ -283,6 +304,14 @@ GXMainWindow {
         }
 
         SideButton {
+          visible: onlineSignIn.available
+          mailIcon: "add_online_account"
+          text: qsTr("Add Google or Outlook")
+          current: accountsWindow.signingIn
+          onClicked: accountsWindow.startSigningIn("")
+        }
+
+        SideButton {
           mailIcon: "add"
           text: qsTr("Add IMAP/SMTP Account")
           current: accountsWindow.adding
@@ -317,8 +346,8 @@ GXMainWindow {
         x: 32
         y: 24
         width: Math.min(parent.width - 64, 600)
-        visible: !accountsWindow.adding && accountsWindow.selected !== null
-                 && !accountsWindow.selected.local
+        visible: !accountsWindow.adding && !accountsWindow.signingIn
+                 && accountsWindow.selected !== null && !accountsWindow.selected.local
         spacing: 10
 
         Label {
@@ -364,6 +393,14 @@ GXMainWindow {
         }
       }
 
+      OnlineSignInPage {
+        id: signInPage
+
+        anchors.fill: parent
+        anchors.margins: 1
+        visible: accountsWindow.signingIn
+      }
+
       AccountEditor {
         id: editor
 
@@ -376,6 +413,7 @@ GXMainWindow {
         account: !accountsWindow.adding ? accountsWindow.selected : null
 
         onAdded: email => accountsWindow.addedEmail = email.toLowerCase()
+        onSignInOnline: kind => accountsWindow.startSigningIn(kind)
         onRemoved: {
           accountsWindow.selectedId = ""
           accountsWindow.adding = false

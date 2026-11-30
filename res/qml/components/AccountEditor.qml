@@ -44,6 +44,8 @@ Item {
 
   signal added(string email)
   signal removed()
+  // To sign in to a Google ("google") or Outlook ("outlook") account instead.
+  signal signInOnline(string kind)
 
   function load(settings) {
     requestId = ""
@@ -356,9 +358,10 @@ Item {
             id: onlineAccountsButton
 
             visible: editor.hint === "onlineAccounts" && editor.isNew
-                     && mailController.onlineAccountsAvailable
+                     && onlineSignIn.available
             text: qsTr("Add It in Online Accounts")
-            onClicked: mailController.openOnlineAccounts()
+            onClicked: editor.signInOnline(imapHost.text.trim() === "imap.gmail.com"
+                                           ? "google" : "outlook")
           }
 
           // Folded server settings of a new account.

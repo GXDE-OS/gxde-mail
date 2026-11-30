@@ -136,6 +136,8 @@ add_executable(gxde_mail
   src/utils/daemon_client/daemon_client.h
   src/utils/exposure_watcher/exposure_watcher.cc
   src/utils/exposure_watcher/exposure_watcher.h
+  src/utils/online_sign_in/online_sign_in.cc
+  src/utils/online_sign_in/online_sign_in.h
   src/utils/quit_watcher/quit_watcher.cc
   src/utils/quit_watcher/quit_watcher.h
   src/utils/mailto/mailto.cc
