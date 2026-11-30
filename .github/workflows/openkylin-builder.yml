@@ -38,13 +38,38 @@ jobs:
     steps:
       - name: Add the anything3.0 PPA
         run: |
+          # The image's own source for it, which may not be reachable; see
+          # below.
+          for file in $(grep -rls ppa.build.openkylin.top \
+              /etc/apt/sources.list /etc/apt/sources.list.d); do
+            case $file in
+              *.sources) rm "$file" ;;
+              *) sed -i '/ppa\.build\.openkylin\.top/d' "$file" ;;
+            esac
+          done
           apt-get update
           # Its key; the source it adds is openKylin 2.0's.
-          apt-get install -y ca-certificates openkylin-archive-anything
+          apt-get install -y ca-certificates curl openkylin-archive-anything
           rm -f /etc/apt/sources.list.d/openkylin-anything.list
+
+          # The PPA's servers outside China, which its name leads to from
+          # GitHub's runners, do not answer them; its servers in China do.
+          ppa=ppa.build.openkylin.top
+          release=https://$ppa/kylinsoft/anything3.0/openkylin/dists/huanghe/Release
+          if ! curl -fsS --max-time 30 -o /dev/null "$release"; then
+            for ip in 175.12.98.211 175.12.98.212 175.12.98.213 175.12.98.214 \
+                175.12.98.209 175.12.98.210 175.12.98.241 175.12.98.242; do
+              if curl -fsS --max-time 30 --resolve "$ppa:443:$ip" \
+                  -o /dev/null "$release"; then
+                echo "$ip $ppa" >> /etc/hosts
+                echo "The PPA through $ip"
+                break
+              fi
+            done
+          fi
           cat > /etc/apt/sources.list.d/openkylin-anything3.0.sources <<'EOF'
           Types: deb
-          URIs: http://ppa.build.openkylin.top/kylinsoft/anything3.0/openkylin/
+          URIs: https://ppa.build.openkylin.top/kylinsoft/anything3.0/openkylin/
           Suites: huanghe
           Components: main
           Signed-By: /usr/share/keyrings/openkylin-archive-anything-keyring.gpg
