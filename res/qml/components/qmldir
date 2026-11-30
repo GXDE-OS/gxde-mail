@@ -1,4 +1,7 @@
 singleton MailStyle 1.0 MailStyle.qml
+AccountEditor 1.0 AccountEditor.qml
+AccountsWindow 1.0 AccountsWindow.qml
+CardCorner 1.0 CardCorner.qml
 ComposeWindow 1.0 ComposeWindow.qml
 FolderPane 1.0 FolderPane.qml
 FormatBar 1.0 FormatBar.qml

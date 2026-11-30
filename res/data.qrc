@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/data">
+    <!-- Server settings of common providers, from MailCore. -->
+    <file alias="providers.json">../lib/mailspring_sync/Vendor/mailcore2/resources/providers.json</file>
+  </qresource>
+</RCC>

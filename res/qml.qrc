@@ -2,6 +2,9 @@
   <qresource prefix="/">
     <file>qml/main.qml</file>
     <file>qml/components/qmldir</file>
+    <file>qml/components/AccountEditor.qml</file>
+    <file>qml/components/AccountsWindow.qml</file>
+    <file>qml/components/CardCorner.qml</file>
     <file>qml/components/ComposeWindow.qml</file>
     <file>qml/components/FolderPane.qml</file>
     <file>qml/components/FormatBar.qml</file>

@@ -33,6 +33,7 @@ Rectangle {
   id: pane
 
   signal composeRequested()
+  signal manageAccountsRequested()
 
   readonly property var currentAccount: mailController.accountIndex >= 0
                                         ? mailController.accounts[mailController.accountIndex]
@@ -424,8 +425,13 @@ Rectangle {
       Layout.bottomMargin: 8
       Layout.preferredHeight: 52
       hoverEnabled: true
-      enabled: mailController.accounts.length > 0
-      onClicked: accountMenu.popup(accountButton, 0, -accountMenu.implicitHeight - 4)
+      // Without an account, a click goes to adding one.
+      onClicked: {
+        if (mailController.accounts.length === 0)
+          pane.manageAccountsRequested()
+        else
+          accountMenu.popup(accountButton, 0, -accountMenu.implicitHeight - 4)
+      }
 
       background: Rectangle {
         radius: 8
@@ -480,8 +486,9 @@ Rectangle {
 
           Label {
             Layout.fillWidth: true
-            text: !pane.currentAccount ? qsTr("Add one in GNOME Online Accounts")
+            text: !pane.currentAccount ? qsTr("Click to add an account")
                 : pane.accountName ? pane.currentAccount.email
+                : pane.currentAccount.local ? qsTr("IMAP and SMTP")
                 : qsTr("GNOME Online Account")
             font.pixelSize: 11
             color: MailStyle.secondaryText
@@ -494,7 +501,7 @@ Rectangle {
           Layout.rightMargin: 8
           Layout.preferredWidth: 10
           Layout.preferredHeight: 10
-          visible: mailController.accounts.length > 1
+          visible: mailController.accounts.length > 0
           name: "go-up"
           fallbackName: "pan-up-symbolic"
           opacity: 0.5
@@ -527,6 +534,13 @@ Rectangle {
             checked: index === mailController.accountIndex
             onTriggered: mailController.accountIndex = index
           }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+          text: qsTr("Manage Accounts…")
+          onTriggered: pane.manageAccountsRequested()
         }
       }
     }

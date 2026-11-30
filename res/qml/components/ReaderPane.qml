@@ -26,6 +26,8 @@ import QtQuick.Controls.Gxde
 import QtQuick.Layouts
 import QtWebEngine
 
+import GxdeMail
+
 import "."
 import "MailUtils.js" as MailUtils
 
@@ -34,6 +36,8 @@ Item {
 
   readonly property bool hasMessage: mailController.messageIndex >= 0
   readonly property var address: MailUtils.parseAddress(mailController.sender)
+  // Hides the body for a moment; see the ExposureWatcher.
+  property bool redrawingBody: false
 
   function loadBody() {
     bodyView.loadHtml(mailController.bodyHtml, "about:blank")
@@ -44,6 +48,17 @@ Item {
 
     function onSelectedMessageChanged() {
       pane.loadBody()
+    }
+  }
+
+  // Exposure watcher watches if window is back on sight. If yes, refresh Chromium.
+  // Prevents email render blacks out from resuming.
+  ExposureWatcher {
+    window: pane.Window.window
+
+    onReexposed: {
+      pane.redrawingBody = true
+      pane.redrawingBody = false
     }
   }
 
@@ -157,7 +172,7 @@ Item {
         anchors.fill: parent
         anchors.margins: MailStyle.bodySheet ? 8 : 0
         backgroundColor: "#ffffff"
-        visible: mailController.bodyHtml.length > 0
+        visible: mailController.bodyHtml.length > 0 && !pane.redrawingBody
         settings.javascriptEnabled: false
         settings.pluginsEnabled: false
         settings.localContentCanAccessRemoteUrls: false

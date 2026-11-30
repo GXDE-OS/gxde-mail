@@ -37,6 +37,19 @@ GXMainWindow {
     return composer
   }
 
+  // The accounts window; one at a time.
+  property var accountsWindow: null
+
+  function manageAccounts() {
+    if (!accountsWindow) {
+      accountsWindow = accountsComponent.createObject(window)
+      accountsWindow.closing.connect(() => window.accountsWindow = null)
+    }
+    accountsWindow.show()
+    accountsWindow.raise()
+    accountsWindow.requestActivate()
+  }
+
   function currentFolderTitle() {
     const index = mailController.labelIndex
     if (index < 0 || index >= mailController.labels.length)
@@ -74,6 +87,11 @@ GXMainWindow {
     }
 
     MenuSeparator { }
+
+    MenuItem {
+      text: qsTr("Accounts…")
+      onTriggered: window.manageAccounts()
+    }
 
     Menu {
       title: qsTr("Theme")
@@ -142,6 +160,12 @@ GXMainWindow {
     ComposeWindow { }
   }
 
+  Component {
+    id: accountsComponent
+
+    AccountsWindow { }
+  }
+
   Shortcut {
     sequences: [StandardKey.New]
     onActivated: window.compose()
@@ -170,11 +194,17 @@ GXMainWindow {
       id: folderPane
 
       onComposeRequested: window.compose()
+      onManageAccountsRequested: window.manageAccounts()
 
       anchors.left: parent.left
       anchors.top: parent.top
       anchors.bottom: parent.bottom
       width: MailStyle.sideBarWidth
+    }
+
+    CardCorner {
+      anchors.left: card.left
+      anchors.top: card.top
     }
 
     // The content card.  Only its rounded top corner next to the side bar
