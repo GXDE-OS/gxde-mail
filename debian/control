@@ -59,8 +59,8 @@ Depends:
  qml6-module-qtquick-templates,
  qml6-module-qtquick-window,
  qml6-module-qtwebengine,
-Recommends:
- gnome-keyring,
  gnome-online-accounts,
  libsasl2-modules,
+Recommends:
+ gnome-keyring,
 Description: Mail client for GXDE.
