@@ -1191,6 +1191,43 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
   return task;
 }
 
+QString MailsyncHandler::DecodeFolderPath(const QString& path) {
+  QString result;
+  qsizetype i = 0;
+  while (i < path.size()) {
+    const QChar c = path.at(i);
+    if (c != u'&') {
+      // Modified UTF-7 is printable ASCII; anything else is not encoded.
+      result.append(c);
+      ++i;
+      continue;
+    }
+    const qsizetype end = path.indexOf(u'-', i + 1);
+    if (end < 0) {
+      return path;
+    }
+    if (end == i + 1) {
+      // "&-" is "&".
+      result.append(u'&');
+    } else {
+      QString base64 = path.mid(i + 1, end - i - 1);
+      base64.replace(u',', u'/');
+      const auto decoded = QByteArray::fromBase64Encoding(
+          base64.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+      if (!decoded || decoded.decoded.size() % 2 != 0) {
+        return path;
+      }
+      const QByteArray& utf16 = decoded.decoded;
+      for (qsizetype j = 0; j < utf16.size(); j += 2) {
+        result.append(QChar((static_cast<uchar>(utf16.at(j)) << 8) |
+                            static_cast<uchar>(utf16.at(j + 1))));
+      }
+    }
+    i = end + 1;
+  }
+  return result;
+}
+
 QString MailsyncHandler::FindMailsyncBinary() {
   QStringList candidates;
   const QString from_env = qEnvironmentVariable("MAILSYNC_BIN");

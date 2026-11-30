@@ -62,7 +62,7 @@ Rectangle {
         return a.system ? -1 : 1
       if (a.system)
         return a.rank - b.rank
-      return a.label.path.localeCompare(b.label.path)
+      return a.label.name.localeCompare(b.label.name)
     })
     return rows
   }
@@ -81,7 +81,7 @@ Rectangle {
     case "archive": return qsTr("Archive")
     case "snoozed": return qsTr("Snoozed")
     }
-    return MailUtils.labelLeaf(label.path)
+    return MailUtils.labelLeaf(label.name)
   }
 
   // The delegate of the checked folder; the highlight follows it.
@@ -345,7 +345,7 @@ Rectangle {
 
               anchors.left: parent.left
               anchors.leftMargin: 24 + 12 * (entry.modelData.system
-                                             ? 0 : MailUtils.labelDepth(entry.label.path))
+                                             ? 0 : MailUtils.labelDepth(entry.label.name))
               anchors.verticalCenter: parent.verticalCenter
               width: 16
               height: 16
@@ -405,7 +405,7 @@ Rectangle {
 
             ToolTip.visible: rowMouse.containsMouse && !entry.modelData.system
             ToolTip.delay: 800
-            ToolTip.text: entry.label.path
+            ToolTip.text: entry.label.name
           }
         }
 

@@ -211,6 +211,15 @@ class MailsyncHandler {
   static QString FindMailsyncBinary();
 
   /**
+   * @brief Decodes a folder path as IMAP sends it (modified UTF-7, RFC 3501
+   *        5.1.3), e.g. "&X1JoYw-" to "归档".
+   *
+   * MailSync keeps the paths as the server has them. A path that is not valid
+   * modified UTF-7 is returned unchanged.
+   */
+  static QString DecodeFolderPath(const QString& path);
+
+  /**
    * @brief Deletes everything MailSync keeps for an account: its database
    *        of mail, the cached bodies and attachments, its log.
    */

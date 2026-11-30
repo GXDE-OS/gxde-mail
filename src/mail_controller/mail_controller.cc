@@ -504,7 +504,11 @@ QVariantMap MailController::LabelToVariant(
     const utils::MailsyncLabel& label) const {
   QVariantMap result;
   result.insert(QStringLiteral("id"), label.id);
+  // The path as the server has it, which finds the label's messages, and as
+  // it is shown.
   result.insert(QStringLiteral("path"), label.path);
+  result.insert(QStringLiteral("name"),
+                utils::MailsyncHandler::DecodeFolderPath(label.path));
   result.insert(QStringLiteral("role"), label.role);
   result.insert(QStringLiteral("count"), label.total_messages);
   return result;
