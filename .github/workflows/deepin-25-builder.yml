@@ -5,14 +5,19 @@ run-name: Building ${{ github.repository }} on Deepin 25
 # as Deepin builds it: without the GXDE sources there is no GXTK7, and GXDE Mail
 # builds its own (cmake/GxdeMailGxtk.cmake).
 
+# A tag builds the release, whose packages go to its release on GitHub.  A
+# manual run builds the tag given, and releases it the same way, or without one
+# builds the branch chosen and keeps the packages as artifacts.
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build and release (none to build the branch only)
+        type: string
+        required: false
   push:
-    branches:
-      - main
     tags:
       - "*"
-  pull_request:
 
 env:
   MIRROR: https://mirrors.kernel.org/deepin/beige/
@@ -39,6 +44,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           path: gxde-mail
 
       - name: Install debootstrap
@@ -100,6 +106,10 @@ jobs:
           '
           mkdir -p debs
           cp "$ROOTFS"/build/*.deb debs/
+          # Apart from the GXDE builds' packages in the same release.
+          for deb in debs/*.deb; do
+            mv "$deb" "${deb%.deb}_deepin25.deb"
+          done
           ls -l debs
 
       - name: Check the package
@@ -109,8 +119,8 @@ jobs:
           paths=$(dpkg-deb -c "$deb" | awk '{ print $6 }')
           # GXTK7, built here as Deepin has none, and MailSync.
           for path in \
-              ./usr/bin/gxde_mail \
-              ./usr/bin/gxde_mail_daemon \
+              ./usr/bin/gxde-mail \
+              ./usr/bin/gxde-mail-daemon \
               ./usr/libexec/gxde-mail/mailspring_sync/mailsync \
               ./usr/lib/${{ matrix.multiarch }}/gxde-mail/qml/QtQuick/Controls/Gxde/qmldir \
               ./usr/share/applications/gxde-mail.desktop \
@@ -121,9 +131,32 @@ jobs:
             fi
           done
 
-      # Released by program-builder.yml, through GXDE's builds.
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: gxde-mail-deepin25-${{ matrix.arch }}
           path: debs/*.deb
+
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gxde-mail-deepin25-*
+          merge-multiple: true
+          path: debs
+
+      # Into the release program-builder.yml makes for the tag too, when it
+      # is there first; without the debug symbols, as the GXDE builds.
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: debs/gxde-mail_*_deepin25.deb
+          token: ${{ secrets.RELEASE_TOCKEN_GITHUB || github.token }}
