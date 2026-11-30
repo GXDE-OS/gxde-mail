@@ -17,7 +17,14 @@
 
 #include "src/controllers/mail_controller.h"
 
+#include <mutex>
+
 #include <QCoreApplication>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMetaType>
+#include <QDBusObjectPath>
+#include <QDnsLookup>
 #include <QDateTime>
 #include <QDebug>
 #include <QFileInfo>
@@ -25,6 +32,8 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
@@ -32,6 +41,8 @@
 #include <utility>
 
 #include "src/utils/goa_account_handler/goa_account_handler.h"
+#include "src/utils/local_account_store/local_account_store.h"
+#include "src/utils/mail_providers/mail_providers.h"
 
 namespace gxde {
 namespace mail {
@@ -43,6 +54,34 @@ constexpr int kMaxMessagesPerLabel = 50;
 // Contacts offered when typing an address; the most used ones.
 constexpr int kMaxContacts = 5000;
 
+struct AccountSaveResult {
+  bool saved = false;
+  QString error;
+  QString service;
+};
+
+QVariantMap ProviderToVariant(const utils::MailProvider& provider, bool known) {
+  QVariantMap result;
+  result.insert(QStringLiteral("imapHost"), provider.imap.host);
+  result.insert(QStringLiteral("imapPort"), provider.imap.port);
+  result.insert(QStringLiteral("imapSecurity"), provider.imap.security);
+  result.insert(QStringLiteral("smtpHost"), provider.smtp.host);
+  result.insert(QStringLiteral("smtpPort"), provider.smtp.port);
+  result.insert(QStringLiteral("smtpSecurity"), provider.smtp.security);
+  switch (provider.hint) {
+    case utils::MailProvider::Hint::kAppPassword:
+      result.insert(QStringLiteral("hint"), QStringLiteral("appPassword"));
+      break;
+    case utils::MailProvider::Hint::kOnlineAccounts:
+      result.insert(QStringLiteral("hint"), QStringLiteral("onlineAccounts"));
+      break;
+    default:
+      result.insert(QStringLiteral("hint"), QStringLiteral("none"));
+  }
+  result.insert(QStringLiteral("known"), known);
+  return result;
+}
+
 struct BodyFetchResult {
   utils::MailsyncBody body;
   QString error;
@@ -50,7 +89,73 @@ struct BodyFetchResult {
 
 }  // namespace
 
-MailController::MailController(QObject* parent) : QObject(parent) {}
+namespace {
+
+const char kGoaService[] = "org.gnome.OnlineAccounts";
+const char kGoaPath[] = "/org/gnome/OnlineAccounts";
+const char kGoaMailInterface[] = "org.gnome.OnlineAccounts.Mail";
+const char kObjectManager[] = "org.freedesktop.DBus.ObjectManager";
+
+QString OnlineAccountsProgram() {
+  return QStandardPaths::findExecutable(
+      QStringLiteral("gnome-online-accounts-gtk"));
+}
+
+}  // namespace
+
+MailController::MailController(QObject* parent) : QObject(parent) {
+  online_accounts_timer_.setSingleShot(true);
+  online_accounts_timer_.setInterval(800);
+  connect(&online_accounts_timer_, &QTimer::timeout, this, [this]() {
+    const bool sync = std::exchange(online_accounts_sync_, false);
+    const QString added = std::exchange(online_account_added_, QString());
+    if (!added.isEmpty()) {
+      select_account_id_ = added;
+      emit onlineAccountAdded(added);
+    }
+    StartLoad(sync);
+  });
+
+  // An account added, removed, or with its mail turned on or off.
+  QDBusConnection bus = QDBusConnection::sessionBus();
+  for (const char* name : {"InterfacesAdded", "InterfacesRemoved"}) {
+    bus.connect(QString::fromLatin1(kGoaService), QString::fromLatin1(kGoaPath),
+                QString::fromLatin1(kObjectManager), QString::fromLatin1(name),
+                this, SLOT(OnOnlineAccountsChanged(QDBusMessage)));
+  }
+}
+
+void MailController::OnOnlineAccountsChanged(const QDBusMessage& message) {
+  const QList<QVariant> arguments = message.arguments();
+  if (arguments.size() < 2) {
+    return;
+  }
+  const QString path =
+      arguments.at(0).value<QDBusObjectPath>().path();
+  if (message.member() == QStringLiteral("InterfacesAdded")) {
+    const auto interfaces =
+        qdbus_cast<QMap<QString, QVariantMap>>(arguments.at(1));
+    if (!interfaces.contains(QString::fromLatin1(kGoaMailInterface))) {
+      return;
+    }
+    // A new account: sync it, and show it.
+    online_accounts_sync_ = true;
+    online_account_added_ = path.section(u'/', -1);
+  } else if (!arguments.at(1).toStringList().contains(
+                 QString::fromLatin1(kGoaMailInterface))) {
+    return;
+  }
+  online_accounts_timer_.start();
+}
+
+bool MailController::onlineAccountsAvailable() const {
+  return !OnlineAccountsProgram().isEmpty();
+}
+
+bool MailController::openOnlineAccounts() {
+  const QString program = OnlineAccountsProgram();
+  return !program.isEmpty() && QProcess::startDetached(program, {});
+}
 
 MailController::~MailController() {
   // Do not keep the application waiting for MailSync on quit.
@@ -303,6 +408,9 @@ QVariantMap MailController::AccountToVariant(
   result.insert(QStringLiteral("id"), info.id);
   result.insert(QStringLiteral("email"), info.email);
   result.insert(QStringLiteral("name"), info.full_name);
+  // Added in GXDE Mail, rather than in GNOME Online Accounts.
+  result.insert(QStringLiteral("local"),
+                info.account_provider == models::AccountProvider::kLocal);
   result.insert(QStringLiteral("authType"),
                 info.imap_auth_type == models::AuthType::kOauth2Auth
                     ? QStringLiteral("OAuth2")
@@ -384,7 +492,9 @@ void MailController::StartLoad(bool sync) {
     return;
   }
   if (load_in_progress_) {
+    // The running load may have read the accounts before what changed.
     pending_sync_ = pending_sync_ || sync;
+    pending_load_ = true;
     return;
   }
   load_in_progress_ = true;
@@ -420,9 +530,10 @@ void MailController::RunLoad(bool sync) {
             ApplyEntries(std::move(entries));
             StartNextSend();
 
-            if (pending_sync_) {
-              pending_sync_ = false;
-              StartLoad(true);
+            if (pending_sync_ || pending_load_) {
+              const bool sync_next = std::exchange(pending_sync_, false);
+              pending_load_ = false;
+              StartLoad(sync_next);
             }
           });
   load_future_ = QtConcurrent::run(&MailController::LoadEntries, sync,
@@ -437,7 +548,16 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
 
   report(tr("Fetching GOA accounts…"));
   utils::GoaAccountHandler goa_handler;
-  const std::vector<models::AccountInfo> infos = goa_handler.FetchGOAAccounts();
+  std::vector<models::AccountInfo> infos = goa_handler.FetchGOAAccounts();
+  // Then the accounts added in GXDE Mail.
+  QString local_error;
+  std::vector<models::AccountInfo> local_infos =
+      utils::LocalAccountStore().Load(true, &local_error);
+  if (!local_error.isEmpty()) {
+    qWarning().noquote() << local_error;
+  }
+  infos.insert(infos.end(), std::make_move_iterator(local_infos.begin()),
+               std::make_move_iterator(local_infos.end()));
 
   const QString mailsync_binary = utils::MailsyncHandler::FindMailsyncBinary();
   utils::MailsyncHandler mailsync_handler;
@@ -486,7 +606,9 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
                : QString();
   };
   const QString account_id =
-      string_at(accounts_, account_index_, QStringLiteral("id"));
+      !select_account_id_.isEmpty()
+          ? std::exchange(select_account_id_, QString())
+          : string_at(accounts_, account_index_, QStringLiteral("id"));
   const QString label_id = string_at(labels_, label_index_, QStringLiteral("id"));
   const QString message_id =
       string_at(messages_, message_index_, QStringLiteral("id"));
@@ -889,7 +1011,206 @@ void MailController::FinishSend(const QString& id, bool sent,
   // Reads the sent message into Sent, and runs a sync asked for meanwhile.
   const bool sync = pending_sync_;
   pending_sync_ = false;
+  pending_load_ = false;
   StartLoad(sync);
+}
+
+void MailController::guessServers(const QString& email) {
+  const QString domain = email.section(u'@', 1).trimmed().toLower();
+  if (domain.isEmpty() || !domain.contains(u'.')) {
+    return;
+  }
+  if (const auto provider = utils::MailProviders::ForDomain(domain)) {
+    emit serversGuessed(email, ProviderToVariant(*provider, true));
+    return;
+  }
+  // A domain of its own may have its mail at a known provider.
+  auto* lookup = new QDnsLookup(QDnsLookup::MX, domain, this);
+  connect(lookup, &QDnsLookup::finished, this, [this, lookup, email, domain]() {
+    lookup->deleteLater();
+    QStringList hosts;
+    for (const QDnsMailExchangeRecord& record : lookup->mailExchangeRecords()) {
+      hosts.append(record.exchange());
+    }
+    if (const auto provider = utils::MailProviders::ForMxHosts(hosts)) {
+      emit serversGuessed(email, ProviderToVariant(*provider, true));
+    } else {
+      emit serversGuessed(
+          email, ProviderToVariant(utils::MailProviders::Guess(domain), false));
+    }
+  });
+  lookup->lookup();
+}
+
+QVariantMap MailController::accountSettings(const QString& id) const {
+  for (const AccountEntry& entry : account_entries_) {
+    const models::AccountInfo& info = entry.info;
+    if (info.id != id ||
+        info.account_provider != models::AccountProvider::kLocal) {
+      continue;
+    }
+    QVariantMap result;
+    result.insert(QStringLiteral("id"), info.id);
+    result.insert(QStringLiteral("name"), info.full_name);
+    result.insert(QStringLiteral("email"), info.email);
+    result.insert(QStringLiteral("imapHost"), info.imap_addr);
+    result.insert(QStringLiteral("imapPort"), info.imap_port);
+    result.insert(QStringLiteral("imapSecurity"),
+                  static_cast<int>(info.imap_security));
+    result.insert(QStringLiteral("imapUser"), info.imap_user_name);
+    result.insert(QStringLiteral("smtpHost"), info.smtp_addr);
+    result.insert(QStringLiteral("smtpPort"), info.smtp_port);
+    result.insert(QStringLiteral("smtpSecurity"),
+                  static_cast<int>(info.smtp_security));
+    result.insert(QStringLiteral("smtpUser"), info.smtp_user_name);
+    result.insert(QStringLiteral("smtpSamePassword"),
+                  info.smtp_password == info.imap_password);
+    result.insert(QStringLiteral("allowInsecure"), info.imap_allow_unsafe_ssl);
+    return result;
+  }
+  return {};
+}
+
+QString MailController::saveAccount(const QVariantMap& settings) {
+  const QString request = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  const auto text = [&settings](const char* key) {
+    return settings.value(QString::fromLatin1(key)).toString().trimmed();
+  };
+
+  models::AccountInfo info;
+  info.id = text("id");
+  info.account_provider = models::AccountProvider::kLocal;
+  info.provider_type = QStringLiteral("imap");
+  info.full_name = text("name");
+  info.email = text("email");
+  info.imap_addr = text("imapHost");
+  info.imap_port = settings.value(QStringLiteral("imapPort")).toInt();
+  info.imap_security = static_cast<models::ImapSecurity>(
+      settings.value(QStringLiteral("imapSecurity")).toInt());
+  info.imap_user_name = text("imapUser");
+  info.imap_auth_type = models::AuthType::kPasswordAuth;
+  info.smtp_addr = text("smtpHost");
+  info.smtp_port = settings.value(QStringLiteral("smtpPort")).toInt();
+  info.smtp_security = static_cast<models::SmtpSecurity>(
+      settings.value(QStringLiteral("smtpSecurity")).toInt());
+  info.smtp_user_name = text("smtpUser");
+  info.smtp_auth_type = models::AuthType::kPasswordAuth;
+  info.imap_allow_unsafe_ssl =
+      settings.value(QStringLiteral("allowInsecure")).toBool();
+  info.smtp_allow_unsafe_ssl = info.imap_allow_unsafe_ssl;
+  // Passwords as typed: spaces may be part of them.
+  info.imap_password = settings.value(QStringLiteral("imapPassword")).toString();
+  const bool same_password =
+      settings.value(QStringLiteral("smtpSamePassword")).toBool();
+  info.smtp_password =
+      same_password ? info.imap_password
+                    : settings.value(QStringLiteral("smtpPassword")).toString();
+
+  const auto fail = [this, &request](const QString& error) {
+    // After the caller has the ID.
+    QMetaObject::invokeMethod(
+        this,
+        [this, request, error]() {
+          emit accountSaveFinished(request, false, error, QString(), QString());
+        },
+        Qt::QueuedConnection);
+    return request;
+  };
+
+  // The same address twice would sync the same mail twice.  The local
+  // accounts are checked again below: one just added may not be loaded yet.
+  for (const AccountEntry& entry : account_entries_) {
+    if (entry.info.id != info.id &&
+        entry.info.email.compare(info.email, Qt::CaseInsensitive) == 0) {
+      return fail(tr("%1 is set up already.").arg(info.email));
+    }
+  }
+  if (info.id.isEmpty()) {
+    info.id = utils::LocalAccountStore::NewId();
+  }
+
+  WithKeyring([this, request, info, same_password]() {
+    auto* watcher = new QFutureWatcher<AccountSaveResult>(this);
+    connect(watcher, &QFutureWatcher<AccountSaveResult>::finished, this,
+            [this, watcher, request, id = info.id]() {
+              const AccountSaveResult result = watcher->result();
+              watcher->deleteLater();
+              emit accountSaveFinished(request, result.saved, result.error,
+                                       result.service, id);
+              if (result.saved) {
+                // Show it, with its mail.
+                select_account_id_ = id;
+                StartLoad(true);
+              }
+            });
+    watcher->setFuture(QtConcurrent::run([info, same_password]() mutable {
+      // One at a time, so that the check for the address sees the account
+      // another save is adding.
+      static std::mutex save_mutex;
+      const std::lock_guard<std::mutex> lock(save_mutex);
+      AccountSaveResult result;
+      const utils::LocalAccountStore store;
+      // An edited account keeps the passwords nobody typed.
+      const bool keeps_password =
+          info.imap_password.isEmpty() || info.smtp_password.isEmpty();
+      for (const models::AccountInfo& stored :
+           store.Load(keeps_password, &result.error)) {
+        if (stored.id == info.id) {
+          if (info.imap_password.isEmpty()) {
+            info.imap_password = stored.imap_password;
+          }
+          if (info.smtp_password.isEmpty()) {
+            info.smtp_password =
+                same_password ? info.imap_password : stored.smtp_password;
+          }
+        } else if (stored.email.compare(info.email, Qt::CaseInsensitive) == 0) {
+          result.error = tr("%1 is set up already.").arg(info.email);
+          return result;
+        }
+      }
+      if (!result.error.isEmpty()) {
+        return result;
+      }
+      info.password = info.imap_password;
+
+      const utils::MailsyncTestResult test =
+          utils::MailsyncHandler().TestAccountBlocking(info);
+      if (!test.ok) {
+        result.error = test.message;
+        result.service = test.service;
+        qInfo().noquote() << "Account check failed:" << test.service
+                          << test.error;
+        return result;
+      }
+      result.saved = store.Save(info, &result.error);
+      return result;
+    }));
+  });
+  return request;
+}
+
+QString MailController::removeAccount(const QString& id) {
+  // MailSync may be working on its data.
+  if (load_in_progress_ || sending_ || !send_queue_.empty() ||
+      body_fetch_in_progress_) {
+    return tr("Wait until the sync or the sending is done, then try again.");
+  }
+  // From the store: an account just added may not be loaded yet.
+  const utils::LocalAccountStore store;
+  QString error;
+  for (const models::AccountInfo& info : store.Load(false, &error)) {
+    if (info.id != id) {
+      continue;
+    }
+    if (!store.Remove(id, &error)) {
+      return error;
+    }
+    utils::MailsyncHandler::RemoveAccountData(info);
+    StartLoad(false);
+    return {};
+  }
+  return error.isEmpty() ? tr("This account is not one added in GXDE Mail.")
+                         : error;
 }
 
 void MailController::WithKeyring(std::function<void()> then) {

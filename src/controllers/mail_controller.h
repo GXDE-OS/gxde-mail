@@ -18,8 +18,10 @@
 #ifndef SRC_CONTROLLERS_MAIL_CONTROLLER_H_
 #define SRC_CONTROLLERS_MAIL_CONTROLLER_H_
 
+#include <QDBusMessage>
 #include <QFuture>
 #include <QObject>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -68,6 +70,8 @@ class MailController : public QObject {
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   // Messages are being sent, or wait to be.
   Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
+  // GNOME Online Accounts' own window, gnome-online-accounts-gtk, is there.
+  Q_PROPERTY(bool onlineAccountsAvailable READ onlineAccountsAvailable CONSTANT)
 
  public:
   explicit MailController(QObject* parent = nullptr);
@@ -155,6 +159,48 @@ class MailController : public QObject {
    */
   Q_INVOKABLE QString send(int account_index, const QVariantMap& message);
 
+  /**
+   * @brief Looks up the servers for an address; serversGuessed() gives them.
+   */
+  Q_INVOKABLE void guessServers(const QString& email);
+
+  /**
+   * @brief The settings of an account added in GXDE Mail, for editing: as
+   *        saveAccount() takes them, without the passwords.  Empty for other
+   *        accounts.
+   */
+  Q_INVOKABLE QVariantMap accountSettings(const QString& id) const;
+
+  /**
+   * @brief Checks an account's settings by signing in to its servers, then
+   *        saves it; accountSaveFinished() tells how it went.
+   *
+   * @p settings holds id (empty for a new account), name, email, imapHost,
+   * imapPort, imapSecurity, imapUser, imapPassword, smtpHost, smtpPort,
+   * smtpSecurity, smtpUser, smtpPassword, smtpSamePassword and
+   * allowInsecure.  An empty password of an existing account keeps the one
+   * it has.
+   *
+   * @return An ID for accountSaveFinished().
+   */
+  Q_INVOKABLE QString saveAccount(const QVariantMap& settings);
+
+  /**
+   * @brief Removes an account added in GXDE Mail, with its passwords and the
+   *        mail kept for it.
+   * @return An error, or an empty string.
+   */
+  Q_INVOKABLE QString removeAccount(const QString& id);
+
+  bool onlineAccountsAvailable() const;
+
+  /**
+   * @brief Opens gnome-online-accounts-gtk, to add or change accounts there;
+   *        the accounts reload when it changes them.
+   * @return Whether it started.
+   */
+  Q_INVOKABLE bool openOnlineAccounts();
+
  signals:
   void accountsChanged();
   void labelsChanged();
@@ -168,6 +214,20 @@ class MailController : public QObject {
   void sendingChanged();
   // @p error is empty when the message was sent.
   void sendFinished(const QString& id, bool sent, const QString& error);
+  // @p servers as accountSettings() has them, with hint ("none",
+  // "appPassword" or "onlineAccounts") and known (false for a guess).
+  void serversGuessed(const QString& email, const QVariantMap& servers);
+  // @p service is "imap" or "smtp" when that server refused the settings;
+  // @p accountId is the account's, new or not.
+  void accountSaveFinished(const QString& id, bool saved, const QString& error,
+                           const QString& service, const QString& accountId);
+  // GNOME Online Accounts got an account with mail; it shows after the
+  // reload that follows.
+  void onlineAccountAdded(const QString& accountId);
+
+ private slots:
+  // ObjectManager signals of GNOME Online Accounts.
+  void OnOnlineAccountsChanged(const QDBusMessage& message);
 
  private:
   struct AccountEntry {
@@ -253,6 +313,8 @@ class MailController : public QObject {
   bool syncing_ = false;
   // refresh() was asked for while a load ran.
   bool pending_sync_ = false;
+  // A load was asked for while one ran.
+  bool pending_load_ = false;
   // The selected body is not cached; it is fetched once the sync is done, so
   // two MailSync processes never work on one database.
   bool body_fetch_pending_ = false;
@@ -266,6 +328,13 @@ class MailController : public QObject {
   bool sending_ = false;
   QFuture<SendResult> send_future_;
   utils::KeyringUnlocker keyring_unlocker_;
+  // The account to show after the next load, e.g. one just added.
+  QString select_account_id_;
+  // Changes in GNOME Online Accounts come in bursts; one reload follows.
+  QTimer online_accounts_timer_;
+  // The account to select after it, and whether one was added (to sync).
+  QString online_account_added_;
+  bool online_accounts_sync_ = false;
   std::unique_ptr<utils::GoaTokenServer> token_server_;
 };
 
