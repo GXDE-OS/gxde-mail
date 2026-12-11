@@ -59,7 +59,8 @@ namespace {
 constexpr int kStartTimeoutMs = 5000;
 constexpr int kTerminateTimeoutMs = 2000;
 // Signing in to both servers of a new account.
-constexpr int kTestTimeoutMs = 90 * 1000;
+constexpr int kTestTimeoutMs = 45 * 1000;
+constexpr int kTestPollMs = 200;
 
 /**
  * @brief Maps an @c ImapSecurity value to the string MailSync expects.
@@ -1178,7 +1179,8 @@ void MailsyncHandler::RemoveAccountData(const models::AccountInfo& account) {
 }
 
 MailsyncTestResult MailsyncHandler::TestAccountBlocking(
-    const models::AccountInfo& account) {
+    const models::AccountInfo& account,
+    std::shared_ptr<std::atomic_bool> cancel) {
   MailsyncTestResult result;
   const QString binary = FindMailsyncBinary();
   if (binary.isEmpty()) {
@@ -1212,11 +1214,21 @@ MailsyncTestResult MailsyncHandler::TestAccountBlocking(
   test.write("\nnull\n");
   test.closeWriteChannel();
   // Each server may take its time to answer, or to time out.
-  if (!test.waitForFinished(kTestTimeoutMs)) {
-    test.kill();
-    test.waitForFinished(kTerminateTimeoutMs);
-    result.message = tr("The servers did not answer in time.");
-    return result;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (!test.waitForFinished(kTestPollMs)) {
+    if (cancel && cancel->load()) {
+      test.kill();
+      test.waitForFinished(kTerminateTimeoutMs);
+      result.message = tr("Sign-in cancelled.");
+      return result;
+    }
+    if (elapsed.elapsed() >= kTestTimeoutMs) {
+      test.kill();
+      test.waitForFinished(kTerminateTimeoutMs);
+      result.message = tr("The servers did not answer in time.");
+      return result;
+    }
   }
 
   // One JSON object, the last line of the output.

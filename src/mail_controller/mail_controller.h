@@ -287,6 +287,11 @@ class MailController : public QObject {
   Q_INVOKABLE QString saveAccount(const QVariantMap& settings);
 
   /**
+   * @brief Cancels an in-flight saveAccount() check.
+   */
+  Q_INVOKABLE void cancelSaveAccount(const QString& request_id);
+
+  /**
    * @brief Removes an account added in GXDE Mail, with its passwords and the
    *        mail kept for it.
    * @return An error, or an empty string.
@@ -340,6 +345,7 @@ class MailController : public QObject {
   // @p accountId is the account's, new or not.
   void accountSaveFinished(const QString& id, bool saved, const QString& error,
                            const QString& service, const QString& accountId);
+  void accountSaveStatus(const QString& id, const QString& status);
   // GNOME Online Accounts got an account with mail; it shows after the
   // reload that follows.
   void onlineAccountAdded(const QString& accountId);
@@ -458,6 +464,7 @@ class MailController : public QObject {
   // on it when another message is selected.
   QFuture<utils::MailsyncBody> body_future_;
   std::shared_ptr<std::atomic_bool> body_cancel_;
+  QHash<QString, std::shared_ptr<std::atomic_bool>> save_cancels_;
   // The messages the daemon is sending, by ID.
   QSet<QString> sends_;
   // What the changes queued with the daemon were, said for when they fail; by

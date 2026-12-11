@@ -574,6 +574,7 @@ int runTestAuth(shared_ptr<Account> account, string & errorService) {
     // imap
     errorService = "imap";
     alogger.log("----------IMAP----------\n");
+    session.setTimeout(15);
     MailUtils::configureSessionForAccount(session, account);
     session.setConnectionLogger(&alogger);
     session.connect(&err);
@@ -662,6 +663,7 @@ int runTestAuth(shared_ptr<Account> account, string & errorService) {
     // smtp
     alogger.log("\n\n----------SMTP----------\n");
     errorService = "smtp";
+    smtp.setTimeout(15);
     smtp.setConnectionLogger(&alogger);
     MailUtils::configureSessionForAccount(smtp, account);
     if (account->SMTPVerification() == "login") {

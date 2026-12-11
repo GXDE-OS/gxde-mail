@@ -24,6 +24,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
 #include <vector>
 
 #include "src/models/account_configuration/account_info.h"
@@ -170,7 +172,9 @@ class MailsyncHandler {
    * MailSync runs on a scratch data directory, so this touches no account's
    * data.
    */
-  MailsyncTestResult TestAccountBlocking(const models::AccountInfo& account);
+  MailsyncTestResult TestAccountBlocking(
+      const models::AccountInfo& account,
+      std::shared_ptr<std::atomic_bool> cancel = nullptr);
 
   /**
    * @brief The account as MailSync reads it on its standard input.

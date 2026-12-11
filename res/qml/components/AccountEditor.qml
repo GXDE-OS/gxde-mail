@@ -48,7 +48,21 @@ Item {
   // To sign in to a Google ("google") or Outlook ("outlook") account instead.
   signal signInOnline(string kind)
 
+  function cancelSave() {
+    if (requestId.length === 0)
+      return
+    const id = requestId
+    requestId = ""
+    mailController.cancelSaveAccount(id)
+    showNotice(qsTr("Sign-in cancelled."), false)
+  }
+
+  onVisibleChanged: if (!visible) cancelSave()
+  Component.onDestruction: cancelSave()
+
   function load(settings) {
+    if (requestId.length > 0)
+      mailController.cancelSaveAccount(requestId)
     requestId = ""
     notice.text = ""
     failedService = ""
@@ -165,13 +179,19 @@ Item {
       editor.hint = servers.hint
     }
 
+    function onAccountSaveStatus(id, status) {
+      if (id === editor.requestId)
+        editor.showNotice(status, false)
+    }
+
     function onAccountSaveFinished(id, saved, error, service, accountId) {
       if (id !== editor.requestId)
         return
       editor.requestId = ""
       if (!saved) {
         editor.failedService = service
-        editor.serversShown = true
+        if (service.length > 0)
+          editor.serversShown = true
         editor.showNotice(error, true)
         return
       }
@@ -633,7 +653,7 @@ Item {
       BusyIndicator {
         Layout.preferredWidth: 18
         Layout.preferredHeight: 18
-        running: editor.saving
+        running: editor.saving && editor.visible
         visible: running
       }
 
@@ -652,8 +672,13 @@ Item {
       }
 
       Button {
-        visible: !editor.isNew
-        enabled: !editor.saving
+        visible: editor.saving
+        text: qsTr("Cancel")
+        onClicked: editor.cancelSave()
+      }
+
+      Button {
+        visible: !editor.isNew && !editor.saving
         text: qsTr("Remove Account")
         onClicked: removeDialog.open()
       }

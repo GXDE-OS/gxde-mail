@@ -296,6 +296,10 @@ bool MailController::openOnlineAccounts() {
 MailController::~MailController() {
   // The daemon goes on sending; only the workers here stop.
   cancel_->store(true);
+  for (const auto& save_cancel : std::as_const(save_cancels_)) {
+    save_cancel->store(true);
+  }
+  save_cancels_.clear();
   load_future_.waitForFinished();
   body_future_.waitForFinished();
 }
@@ -1437,6 +1441,16 @@ QVariantMap MailController::accountSettings(const QString& id) const {
   return {};
 }
 
+void MailController::cancelSaveAccount(const QString& request_id) {
+  const auto save_cancel = save_cancels_.take(request_id);
+  if (!save_cancel) {
+    return;
+  }
+  save_cancel->store(true);
+  emit accountSaveFinished(request_id, false, tr("Sign-in cancelled."),
+                           QString(), QString());
+}
+
 QString MailController::saveAccount(const QVariantMap& settings) {
   const QString request = QUuid::createUuid().toString(QUuid::WithoutBraces);
   const auto text = [&settings](const char* key) {
@@ -1495,64 +1509,143 @@ QString MailController::saveAccount(const QVariantMap& settings) {
     info.id = utils::LocalAccountStore::NewId();
   }
 
-  WithKeyring([this, request, info, same_password]() {
+  auto save_cancel = std::make_shared<std::atomic_bool>(false);
+  save_cancels_.insert(request, save_cancel);
+  const bool keeps_password =
+      info.imap_password.isEmpty() || info.smtp_password.isEmpty();
+
+  const auto finish_save = [this, request, id = info.id, save_cancel](
+                               const AccountSaveResult& result) {
+    if (!save_cancels_.remove(request) || save_cancel->load()) {
+      return;
+    }
+    emit accountSaveFinished(request, result.saved, result.error,
+                             result.service, id);
+    if (result.saved) {
+      // The daemon syncs it; it shows, and its mail as it comes.
+      daemon_.ReloadAccounts();
+      select_account_id_ = id;
+      StartLoad();
+    }
+  };
+
+  const auto with_keyring_for_request =
+      [this, request, save_cancel](std::function<void()> then) {
+        if (utils::KeyringUnlocker::IsLocked()) {
+          emit accountSaveStatus(
+              request, tr("Waiting for the keyring to be unlocked…"));
+        }
+        WithKeyring([save_cancel, then = std::move(then)]() mutable {
+          if (!save_cancel->load()) {
+            then();
+          }
+        });
+      };
+
+  const auto start_worker = [this, request, info, same_password, keeps_password,
+                             save_cancel, finish_save,
+                             with_keyring_for_request]() {
     auto* watcher = new QFutureWatcher<AccountSaveResult>(this);
     connect(watcher, &QFutureWatcher<AccountSaveResult>::finished, this,
-            [this, watcher, request, id = info.id]() {
+            [this, watcher, request, info, keeps_password, save_cancel,
+             finish_save, with_keyring_for_request]() {
               const AccountSaveResult result = watcher->result();
               watcher->deleteLater();
-              emit accountSaveFinished(request, result.saved, result.error,
-                                       result.service, id);
-              if (result.saved) {
-                // The daemon syncs it; it shows, and its mail as it comes.
-                daemon_.ReloadAccounts();
-                select_account_id_ = id;
-                StartLoad();
+              if (save_cancel->load() || !save_cancels_.contains(request)) {
+                return;
               }
+              if (!result.error.isEmpty() || keeps_password) {
+                finish_save(result);
+                return;
+              }
+              // New account or full password edit: test succeeded; now store
+              // in the keyring and database.
+              with_keyring_for_request([this, info, save_cancel, finish_save]() {
+                auto* store_watcher = new QFutureWatcher<AccountSaveResult>(this);
+                connect(store_watcher,
+                        &QFutureWatcher<AccountSaveResult>::finished, this,
+                        [store_watcher, finish_save]() {
+                          const AccountSaveResult stored =
+                              store_watcher->result();
+                          store_watcher->deleteLater();
+                          finish_save(stored);
+                        });
+                store_watcher->setFuture(QtConcurrent::run([info]() {
+                  static std::mutex store_mutex;
+                  const std::lock_guard<std::mutex> lock(store_mutex);
+                  AccountSaveResult stored;
+                  const utils::LocalAccountStore store;
+                  for (const models::AccountInfo& existing :
+                       store.Load(false, &stored.error)) {
+                    if (existing.id != info.id &&
+                        existing.email.compare(info.email,
+                                               Qt::CaseInsensitive) == 0) {
+                      stored.error =
+                          tr("%1 is set up already.").arg(info.email);
+                      return stored;
+                    }
+                  }
+                  if (stored.error.isEmpty()) {
+                    stored.saved = store.Save(info, &stored.error);
+                  }
+                  return stored;
+                }));
+              });
             });
-    watcher->setFuture(QtConcurrent::run([info, same_password]() mutable {
-      // One at a time, so that the check for the address sees the account
-      // another save is adding.
-      static std::mutex save_mutex;
-      const std::lock_guard<std::mutex> lock(save_mutex);
-      AccountSaveResult result;
-      const utils::LocalAccountStore store;
-      // An edited account keeps the passwords nobody typed.
-      const bool keeps_password =
-          info.imap_password.isEmpty() || info.smtp_password.isEmpty();
-      for (const models::AccountInfo& stored :
-           store.Load(keeps_password, &result.error)) {
-        if (stored.id == info.id) {
-          if (info.imap_password.isEmpty()) {
-            info.imap_password = stored.imap_password;
+    watcher->setFuture(QtConcurrent::run(
+        [info, same_password, keeps_password, save_cancel]() mutable {
+          // One at a time, so that the check for the address sees the account
+          // another save is adding.
+          static std::mutex save_mutex;
+          const std::lock_guard<std::mutex> lock(save_mutex);
+          AccountSaveResult result;
+          if (save_cancel->load()) {
+            result.error = tr("Sign-in cancelled.");
+            return result;
           }
-          if (info.smtp_password.isEmpty()) {
-            info.smtp_password =
-                same_password ? info.imap_password : stored.smtp_password;
+          const utils::LocalAccountStore store;
+          for (const models::AccountInfo& stored :
+               store.Load(keeps_password, &result.error)) {
+            if (stored.id == info.id) {
+              if (info.imap_password.isEmpty()) {
+                info.imap_password = stored.imap_password;
+              }
+              if (info.smtp_password.isEmpty()) {
+                info.smtp_password =
+                    same_password ? info.imap_password : stored.smtp_password;
+              }
+            } else if (stored.email.compare(info.email, Qt::CaseInsensitive) ==
+                       0) {
+              result.error = tr("%1 is set up already.").arg(info.email);
+              return result;
+            }
           }
-        } else if (stored.email.compare(info.email, Qt::CaseInsensitive) == 0) {
-          result.error = tr("%1 is set up already.").arg(info.email);
-          return result;
-        }
-      }
-      if (!result.error.isEmpty()) {
-        return result;
-      }
-      info.password = info.imap_password;
+          if (!result.error.isEmpty()) {
+            return result;
+          }
+          info.password = info.imap_password;
 
-      const utils::MailsyncTestResult test =
-          utils::MailsyncHandler().TestAccountBlocking(info);
-      if (!test.ok) {
-        result.error = test.message;
-        result.service = test.service;
-        qInfo().noquote() << "Account check failed:" << test.service
-                          << test.error;
-        return result;
-      }
-      result.saved = store.Save(info, &result.error);
-      return result;
-    }));
-  });
+          const utils::MailsyncTestResult test =
+              utils::MailsyncHandler().TestAccountBlocking(info, save_cancel);
+          if (!test.ok) {
+            result.error = test.message;
+            result.service = test.service;
+            qInfo().noquote() << "Account check failed:" << test.service
+                              << test.error;
+            return result;
+          }
+          if (keeps_password) {
+            result.saved = store.Save(info, &result.error);
+          }
+          return result;
+        }));
+  };
+
+  if (keeps_password) {
+    with_keyring_for_request(start_worker);
+  } else {
+    start_worker();
+  }
   return request;
 }
 
