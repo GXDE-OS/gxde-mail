@@ -139,7 +139,7 @@ GXMainWindow {
   // Too small for the icon of GXDE Mail to read: the theme's mail icon, where
   // the theme has one.
   titlebar.iconName: themeMailIcon
-  titlebar.iconSource: themeMailIcon ? "" : "qrc:/icons/app/icon.svg"
+  titlebar.iconSource: themeMailIcon ? "" : "qrc:/icons/app/icon-512x512.png"
   titlebar.barHeight: MailStyle.titleBarHeight
   titlebar.backgroundTransparent: true
   titlebar.menu: Menu {
@@ -222,7 +222,7 @@ GXMainWindow {
   }
 
   aboutDialog.productIconName: ""
-  aboutDialog.productIconSource: "qrc:/icons/app/icon.svg"
+  aboutDialog.productIconSource: "qrc:/icons/app/icon-512x512.png"
 
   Binding {
     target: MailStyle
@@ -414,7 +414,7 @@ GXMainWindow {
 
     visible: true
     icon.name: themeMailIcon
-    icon.source: themeMailIcon ? "" : "qrc:/icons/app/icon.svg"
+    icon.source: themeMailIcon ? "" : "qrc:/icons/app/icon-512x512.png"
     tooltip: qsTr("GXDE Mail")
 
     menu: Platform.Menu {

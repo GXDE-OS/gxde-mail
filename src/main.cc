@@ -105,12 +105,12 @@ QString ThemeMailIcon() {
 // The window icon: the theme's mail icon in a title bar or a task bar, the
 // icon of GXDE Mail where it is drawn large.
 QIcon WindowIcon(const QString& theme_mail_icon) {
-  // The installed one, which a theme may replace; the built-in one when GXDE
-  // Mail runs uninstalled.
-  const QIcon own = QIcon::fromTheme(
-      QStringLiteral("gxde-mail"), QIcon(QStringLiteral(":/icons/app/icon.svg")));
+  // The installed one, which a theme may replace; the built-in PNG when GXDE
+  // Mail runs uninstalled (icon.svg uses filters/masks QtSvg does not draw).
+  const QIcon fallback(QStringLiteral(":/icons/app/icon-512x512.png"));
+  const QIcon own = QIcon::fromTheme(QStringLiteral("gxde-mail"), fallback);
   if (theme_mail_icon.isEmpty()) {
-    return own;
+    return own.isNull() ? fallback : own;
   }
   const QIcon small = QIcon::fromTheme(theme_mail_icon);
   QIcon icon;
