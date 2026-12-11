@@ -181,36 +181,44 @@ GXMainWindow {
       onTriggered: mailController.backgroundSync = checked
     }
 
-    Menu {
-      title: qsTr("Theme")
+    MenuSeparator { }
 
-      MenuItem {
-        text: qsTr("Light")
-        checkable: true
-        checked: !GxdeTheme.followSystem && !GxdeTheme.isDark
-        onTriggered: {
-          GxdeTheme.followSystem = false
-          GxdeTheme.isDark = false
-        }
-      }
+    // Inline theme choices instead of a submenu: the titlebar menu sits at
+    // the top-right edge, where a cascading submenu overflows off-screen when
+    // the window is maximized or fullscreen.
+    MenuItem {
+      text: qsTr("Theme")
+      enabled: false
+    }
 
-      MenuItem {
-        text: qsTr("Dark")
-        checkable: true
-        checked: !GxdeTheme.followSystem && GxdeTheme.isDark
-        onTriggered: {
-          GxdeTheme.followSystem = false
-          GxdeTheme.isDark = true
-        }
-      }
-
-      MenuItem {
-        text: qsTr("System")
-        checkable: true
-        checked: GxdeTheme.followSystem
-        onTriggered: GxdeTheme.followSystem = true
+    MenuItem {
+      text: qsTr("Light")
+      checkable: true
+      checked: !GxdeTheme.followSystem && !GxdeTheme.isDark
+      onTriggered: {
+        GxdeTheme.followSystem = false
+        GxdeTheme.isDark = false
       }
     }
+
+    MenuItem {
+      text: qsTr("Dark")
+      checkable: true
+      checked: !GxdeTheme.followSystem && GxdeTheme.isDark
+      onTriggered: {
+        GxdeTheme.followSystem = false
+        GxdeTheme.isDark = true
+      }
+    }
+
+    MenuItem {
+      text: qsTr("System")
+      checkable: true
+      checked: GxdeTheme.followSystem
+      onTriggered: GxdeTheme.followSystem = true
+    }
+
+    MenuSeparator { }
   }
 
   aboutDialog.productIconName: ""
