@@ -37,6 +37,9 @@ namespace utils {
 struct MailsyncMessage {
   QString id;
   QString from;
+  QString to;
+  QString cc;
+  QString bcc;
   QString subject;
   qint64 date = 0;
   // Gmail's labels on it, as X-GM-LABELS has them: the paths of the user's
@@ -80,6 +83,9 @@ struct MailsyncBody {
   QString message_id;
   QString subject;
   QString from;
+  QString to;
+  QString cc;
+  QString bcc;
   QString body;
   bool is_plaintext = false;
   QList<MailsyncInlineImage> inline_images;

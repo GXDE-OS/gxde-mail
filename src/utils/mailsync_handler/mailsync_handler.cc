@@ -92,15 +92,11 @@ QString SecurityName(models::SmtpSecurity security) {
 }
 
 /**
- * @brief Formats the first address of a MailSync @c from array.
+ * @brief Formats a MailSync address object as "Name <email>" or the available part.
  */
-QString FormatFrom(const QJsonArray& from) {
-  if (from.isEmpty()) {
-    return {};
-  }
-  const QJsonObject first = from.first().toObject();
-  const QString name = first.value(QStringLiteral("name")).toString();
-  const QString email = first.value(QStringLiteral("email")).toString();
+QString FormatAddress(const QJsonObject& address) {
+  const QString name = address.value(QStringLiteral("name")).toString();
+  const QString email = address.value(QStringLiteral("email")).toString();
   if (name.isEmpty()) {
     return email;
   }
@@ -111,6 +107,28 @@ QString FormatFrom(const QJsonArray& from) {
 }
 
 /**
+ * @brief Formats the first address of a MailSync @c from array.
+ */
+QString FormatFrom(const QJsonArray& from) {
+  return from.isEmpty() ? QString() : FormatAddress(from.first().toObject());
+}
+
+/**
+ * @brief Formats all addresses in a MailSync recipient array, comma-separated.
+ */
+QString FormatAddressList(const QJsonArray& addresses) {
+  QStringList parts;
+  parts.reserve(addresses.size());
+  for (const QJsonValue& value : addresses) {
+    const QString formatted = FormatAddress(value.toObject());
+    if (!formatted.isEmpty()) {
+      parts.append(formatted);
+    }
+  }
+  return parts.join(QStringLiteral(", "));
+}
+
+/**
  * @brief Builds a @c MailsyncMessage from the JSON stored in the Message table.
  */
 MailsyncMessage MessageFromJson(const QJsonObject& model) {
@@ -118,6 +136,9 @@ MailsyncMessage MessageFromJson(const QJsonObject& model) {
   message.id = model.value(QStringLiteral("id")).toString();
   message.subject = model.value(QStringLiteral("subject")).toString();
   message.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
+  message.to = FormatAddressList(model.value(QStringLiteral("to")).toArray());
+  message.cc = FormatAddressList(model.value(QStringLiteral("cc")).toArray());
+  message.bcc = FormatAddressList(model.value(QStringLiteral("bcc")).toArray());
   const QJsonValue date = model.value(QStringLiteral("date"));
   message.date = date.isString() ? date.toString().toLongLong()
                                  : static_cast<qint64>(date.toDouble());
@@ -932,6 +953,10 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
             QJsonDocument::fromJson(query.value(0).toByteArray()).object();
         result.subject = model.value(QStringLiteral("subject")).toString();
         result.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
+        result.to = FormatAddressList(model.value(QStringLiteral("to")).toArray());
+        result.cc = FormatAddressList(model.value(QStringLiteral("cc")).toArray());
+        result.bcc =
+            FormatAddressList(model.value(QStringLiteral("bcc")).toArray());
         result.is_plaintext = model.value(QStringLiteral("plaintext")).toBool();
         result.body = query.value(1).toString();
         const QJsonArray files = model.value(QStringLiteral("files")).toArray();

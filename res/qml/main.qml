@@ -393,6 +393,9 @@ GXMainWindow {
           SplitView.minimumWidth: 300
           SplitView.maximumWidth: 560
           folderTitle: window.currentFolderTitle()
+          folderRole: mailController.labelIndex >= 0
+                      && mailController.labelIndex < mailController.labels.length
+                      ? mailController.labels[mailController.labelIndex].role : ""
           labelTitle: label => folderPane.folderTitle(label)
           folderTotal: mailController.labelIndex >= 0
                        && mailController.labelIndex < mailController.labels.length

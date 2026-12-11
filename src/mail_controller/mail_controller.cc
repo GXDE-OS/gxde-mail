@@ -480,6 +480,45 @@ QString MailController::sender() const {
   return {};
 }
 
+QString MailController::to() const {
+  if (!body_.to.isEmpty()) {
+    return body_.to;
+  }
+  if (message_index_ >= 0 && message_index_ < messages_.size()) {
+    return messages_[message_index_]
+        .toMap()
+        .value(QStringLiteral("to"))
+        .toString();
+  }
+  return {};
+}
+
+QString MailController::cc() const {
+  if (!body_.cc.isEmpty()) {
+    return body_.cc;
+  }
+  if (message_index_ >= 0 && message_index_ < messages_.size()) {
+    return messages_[message_index_]
+        .toMap()
+        .value(QStringLiteral("cc"))
+        .toString();
+  }
+  return {};
+}
+
+QString MailController::bcc() const {
+  if (!body_.bcc.isEmpty()) {
+    return body_.bcc;
+  }
+  if (message_index_ >= 0 && message_index_ < messages_.size()) {
+    return messages_[message_index_]
+        .toMap()
+        .value(QStringLiteral("bcc"))
+        .toString();
+  }
+  return {};
+}
+
 QString MailController::dateText() const {
   if (message_index_ >= 0 && message_index_ < messages_.size()) {
     return messages_[message_index_]
@@ -844,6 +883,9 @@ QVariantMap MailController::MessageToVariant(
   result.insert(QStringLiteral("labels"), message.labels);
   result.insert(QStringLiteral("folderIds"), message.folder_ids);
   result.insert(QStringLiteral("from"), message.from);
+  result.insert(QStringLiteral("to"), message.to);
+  result.insert(QStringLiteral("cc"), message.cc);
+  result.insert(QStringLiteral("bcc"), message.bcc);
   result.insert(QStringLiteral("subject"), message.subject);
   result.insert(QStringLiteral("date"), message.date);
   result.insert(
@@ -1289,6 +1331,9 @@ void MailController::LoadSelectedBody() {
   body_.message_id = message_id;
   body_.subject = message.value(QStringLiteral("subject")).toString();
   body_.from = message.value(QStringLiteral("from")).toString();
+  body_.to = message.value(QStringLiteral("to")).toString();
+  body_.cc = message.value(QStringLiteral("cc")).toString();
+  body_.bcc = message.value(QStringLiteral("bcc")).toString();
   body_.is_plaintext = true;
   FetchBody(info, message_id);
   NotifySelectedMessageChanged();

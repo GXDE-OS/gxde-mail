@@ -54,6 +54,23 @@ function parseAddress(text) {
   return { name: value, email: value.indexOf("@") >= 0 ? value : "" }
 }
 
+/**
+ * Summarizes recipient addresses as a comma-separated list of names or emails.
+ */
+function recipientSummary(toText, ccText, bccText) {
+  const text = (toText || "").trim() || (ccText || "").trim() || (bccText || "").trim()
+  if (text.length === 0)
+    return ""
+  const parsed = parseRecipients(text, true).recipients
+  const parts = []
+  for (const r of parsed) {
+    const label = r.name || r.email
+    if (label.length > 0)
+      parts.push(label)
+  }
+  return parts.length > 0 ? parts.join(", ") : text
+}
+
 function initial(text) {
   const value = (text || "").trim().replace(/^["'(]+/, "")
   if (value.length === 0)

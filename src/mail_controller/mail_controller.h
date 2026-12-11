@@ -72,6 +72,9 @@ class MailController : public QObject {
                  messageIndexChanged)
   Q_PROPERTY(QString subject READ subject NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString sender READ sender NOTIFY selectedMessageChanged)
+  Q_PROPERTY(QString to READ to NOTIFY selectedMessageChanged)
+  Q_PROPERTY(QString cc READ cc NOTIFY selectedMessageChanged)
+  Q_PROPERTY(QString bcc READ bcc NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString dateText READ dateText NOTIFY selectedMessageChanged)
   // Seconds since the epoch; 0 when nothing is selected.
   Q_PROPERTY(qint64 date READ date NOTIFY selectedMessageChanged)
@@ -113,6 +116,9 @@ class MailController : public QObject {
   int messageIndex() const;
   QString subject() const;
   QString sender() const;
+  QString to() const;
+  QString cc() const;
+  QString bcc() const;
   QString dateText() const;
   qint64 date() const;
   QString body() const;

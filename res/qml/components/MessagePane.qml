@@ -33,6 +33,8 @@ Item {
   id: pane
 
   property string folderTitle
+  property string folderRole
+  readonly property bool outgoingFolder: folderRole === "sent" || folderRole === "drafts"
   // The name a label or folder is shown by.
   property var labelTitle: label => label.name
   // Messages in the folder, loaded or not.
@@ -75,16 +77,21 @@ Item {
 
   function buildEntry(message, row) {
     const address = MailUtils.parseAddress(message.from)
+    const recipientText = MailUtils.recipientSummary(
+        message.to, message.cc, message.bcc)
     return {
       row: row,
       messageId: message.id,
       subject: message.subject,
       senderName: address.name,
       senderEmail: address.email,
+      recipientText: recipientText,
       date: message.date,
       labels: message.labels,
       folderIds: message.folderIds,
-      haystack: (message.subject + "\n" + message.from).toLowerCase()
+      haystack: (message.subject + "\n" + message.from + "\n"
+                 + (message.to || "") + "\n" + (message.cc || "") + "\n"
+                 + (message.bcc || "")).toLowerCase()
     }
   }
 
@@ -95,6 +102,7 @@ Item {
       subject: entry.subject,
       senderName: entry.senderName,
       senderEmail: entry.senderEmail,
+      recipientText: entry.recipientText,
       date: entry.date
     }
   }
@@ -129,7 +137,9 @@ Item {
         const cur = messageModel.get(i)
         if (cur.row !== target.row || cur.subject !== target.subject
             || cur.senderName !== target.senderName
-            || cur.senderEmail !== target.senderEmail || cur.date !== target.date) {
+            || cur.senderEmail !== target.senderEmail
+            || cur.recipientText !== target.recipientText
+            || cur.date !== target.date) {
           messageModel.set(i, target)
         }
         continue
@@ -183,9 +193,11 @@ Item {
       for (let i = 0; i < allRows.length; ++i) {
         const m = messages[i]
         const r = allRows[i]
+        const addr = MailUtils.parseAddress(m.from)
+        const recip = MailUtils.recipientSummary(m.to, m.cc, m.bcc)
         if (m.id !== r.messageId || m.subject !== r.subject
-            || m.date !== r.date || (MailUtils.parseAddress(m.from).email !== r.senderEmail)
-            || (MailUtils.parseAddress(m.from).name !== r.senderName)) {
+            || m.date !== r.date || addr.email !== r.senderEmail
+            || addr.name !== r.senderName || recip !== r.recipientText) {
           appendOnly = false
           break
         }
@@ -529,6 +541,7 @@ Item {
           required property string subject
           required property string senderName
           required property string senderEmail
+          required property string recipientText
           required property var date
 
           readonly property bool selected: ListView.isCurrentItem
@@ -566,7 +579,11 @@ Item {
 
               Label {
                 Layout.fillWidth: true
-                text: card.senderName || qsTr("(Unknown sender)")
+                text: pane.outgoingFolder
+                      ? (card.recipientText.length > 0
+                         ? qsTr("To: %1").arg(card.recipientText)
+                         : qsTr("(No recipients)"))
+                      : (card.senderName || qsTr("(Unknown sender)"))
                 font.pixelSize: 14
                 font.weight: card.selected ? Font.DemiBold : Font.Medium
                 color: card.selected ? MailStyle.accent : MailStyle.text

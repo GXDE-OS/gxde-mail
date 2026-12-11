@@ -163,6 +163,91 @@ Item {
       }
     }
 
+    // Envelope addresses: From, To, Cc, Bcc.
+    GridLayout {
+      Layout.fillWidth: true
+      Layout.leftMargin: 28
+      Layout.rightMargin: 24
+      Layout.bottomMargin: 10
+      visible: mailController.sender.length > 0 || mailController.to.length > 0
+               || mailController.cc.length > 0 || mailController.bcc.length > 0
+      columns: 2
+      columnSpacing: 10
+      rowSpacing: 3
+
+      Label {
+        Layout.alignment: Qt.AlignTop
+        visible: mailController.sender.length > 0
+        text: qsTr("From:")
+        font.pixelSize: 12
+        color: MailStyle.tertiaryText
+      }
+
+      Label {
+        Layout.fillWidth: true
+        visible: mailController.sender.length > 0
+        text: mailController.sender
+        font.pixelSize: 12
+        color: MailStyle.secondaryText
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignLeft
+      }
+
+      Label {
+        Layout.alignment: Qt.AlignTop
+        visible: mailController.to.length > 0
+        text: qsTr("To:")
+        font.pixelSize: 12
+        color: MailStyle.tertiaryText
+      }
+
+      Label {
+        Layout.fillWidth: true
+        visible: mailController.to.length > 0
+        text: mailController.to
+        font.pixelSize: 12
+        color: MailStyle.secondaryText
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignLeft
+      }
+
+      Label {
+        Layout.alignment: Qt.AlignTop
+        visible: mailController.cc.length > 0
+        text: qsTr("Cc:")
+        font.pixelSize: 12
+        color: MailStyle.tertiaryText
+      }
+
+      Label {
+        Layout.fillWidth: true
+        visible: mailController.cc.length > 0
+        text: mailController.cc
+        font.pixelSize: 12
+        color: MailStyle.secondaryText
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignLeft
+      }
+
+      Label {
+        Layout.alignment: Qt.AlignTop
+        visible: mailController.bcc.length > 0
+        text: qsTr("Bcc:")
+        font.pixelSize: 12
+        color: MailStyle.tertiaryText
+      }
+
+      Label {
+        Layout.fillWidth: true
+        visible: mailController.bcc.length > 0
+        text: mailController.bcc
+        font.pixelSize: 12
+        color: MailStyle.secondaryText
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignLeft
+      }
+    }
+
     // Attachments of the selected message.
     Flow {
       Layout.fillWidth: true
