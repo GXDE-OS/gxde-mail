@@ -387,7 +387,9 @@ class MailController : public QObject {
    */
   static std::vector<AccountEntry> LoadEntries(
       std::shared_ptr<std::atomic_bool> cancel,
-      const std::function<void(const QString&)>& report);
+      const std::function<void(const QString&)>& report,
+      const QString& active_account_id, const QString& active_label_id,
+      int active_limit);
 
   /**
    * @brief Shows freshly loaded accounts, keeping the selected account, label

@@ -65,9 +65,38 @@ Item {
   // For each controller row, its index in messageModel; undefined when the
   // search hides it.
   property var modelIndexOfRow: []
+  // True while sync() updates list.currentIndex from a background reload so
+  // the viewport stays wherever the user scrolled.
+  property bool suppressScrollOnCurrent: false
 
   function matches(entry) {
     return filterText.length === 0 || entry.haystack.indexOf(filterText) >= 0
+  }
+
+  function buildEntry(message, row) {
+    const address = MailUtils.parseAddress(message.from)
+    return {
+      row: row,
+      messageId: message.id,
+      subject: message.subject,
+      senderName: address.name,
+      senderEmail: address.email,
+      date: message.date,
+      labels: message.labels,
+      folderIds: message.folderIds,
+      haystack: (message.subject + "\n" + message.from).toLowerCase()
+    }
+  }
+
+  function modelRow(entry) {
+    return {
+      row: entry.row,
+      messageId: entry.messageId,
+      subject: entry.subject,
+      senderName: entry.senderName,
+      senderEmail: entry.senderEmail,
+      date: entry.date
+    }
   }
 
   // Appends the entries the search lets through to messageModel; without
@@ -78,55 +107,151 @@ Item {
       if (!matches(entry))
         continue
       modelIndexOfRow[entry.row] = messageModel.count + shown.length
-      shown.push({
-        row: entry.row,
-        messageId: entry.messageId,
-        subject: entry.subject,
-        senderName: entry.senderName,
-        senderEmail: entry.senderEmail,
-        date: entry.date
-      })
+      shown.push(modelRow(entry))
     }
     if (shown.length > 0)
       messageModel.append(shown)
   }
 
+  function diffModel(shown) {
+    const targetIds = {}
+    for (let i = 0; i < shown.length; ++i)
+      targetIds[shown[i].messageId] = true
+
+    for (let i = messageModel.count - 1; i >= 0; --i) {
+      if (!targetIds[messageModel.get(i).messageId])
+        messageModel.remove(i)
+    }
+
+    for (let i = 0; i < shown.length; ++i) {
+      const target = shown[i]
+      if (i < messageModel.count && messageModel.get(i).messageId === target.messageId) {
+        const cur = messageModel.get(i)
+        if (cur.row !== target.row || cur.subject !== target.subject
+            || cur.senderName !== target.senderName
+            || cur.senderEmail !== target.senderEmail || cur.date !== target.date) {
+          messageModel.set(i, target)
+        }
+        continue
+      }
+      let found = -1
+      for (let j = i + 1; j < messageModel.count; ++j) {
+        if (messageModel.get(j).messageId === target.messageId) {
+          found = j
+          break
+        }
+      }
+      if (found >= 0) {
+        messageModel.move(found, i, 1)
+        messageModel.set(i, target)
+      } else {
+        messageModel.insert(i, target)
+      }
+    }
+
+    while (messageModel.count > shown.length)
+      messageModel.remove(messageModel.count - 1)
+  }
+
   // Keeps messageModel in step with the controller.  A page loaded later is
-  // only appended: just its messages are converted and parsed, and the
-  // scroll position stays.
+  // only appended; updates within the same folder are diffed in place so the
+  // list does not clear or jump during sync.
   function sync() {
     const generation = mailController.messagesGeneration
     const replaced = generation !== syncedGeneration
-                     || mailController.messageCount < allRows.length
     if (replaced) {
       allRows = []
       modelIndexOfRow = []
       messageModel.clear()
       syncedGeneration = generation
+
+      const messages = mailController.messageSlice(0)
+      const fresh = []
+      for (let i = 0; i < messages.length; ++i) {
+        const entry = buildEntry(messages[i], i)
+        allRows.push(entry)
+        fresh.push(entry)
+      }
+      show(fresh)
+      syncCurrent()
+      return
     }
 
-    const start = allRows.length
-    const fresh = []
-    const messages = mailController.messageSlice(start)
-    for (let i = 0; i < messages.length; ++i) {
-      const message = messages[i]
-      const address = MailUtils.parseAddress(message.from)
-      const entry = {
-        row: start + i,
-        messageId: message.id,
-        subject: message.subject,
-        senderName: address.name,
-        senderEmail: address.email,
-        date: message.date,
-        labels: message.labels,
-        folderIds: message.folderIds,
-        haystack: (message.subject + "\n" + message.from).toLowerCase()
+    const messages = mailController.messageSlice(0)
+    let appendOnly = messages.length >= allRows.length
+    if (appendOnly) {
+      for (let i = 0; i < allRows.length; ++i) {
+        const m = messages[i]
+        const r = allRows[i]
+        if (m.id !== r.messageId || m.subject !== r.subject
+            || m.date !== r.date || (MailUtils.parseAddress(m.from).email !== r.senderEmail)
+            || (MailUtils.parseAddress(m.from).name !== r.senderName)) {
+          appendOnly = false
+          break
+        }
+        r.labels = m.labels
+        r.folderIds = m.folderIds
       }
-      allRows.push(entry)
-      fresh.push(entry)
     }
-    show(fresh)
+
+    if (appendOnly) {
+      const start = allRows.length
+      const fresh = []
+      for (let i = start; i < messages.length; ++i) {
+        const entry = buildEntry(messages[i], i)
+        allRows.push(entry)
+        fresh.push(entry)
+      }
+      show(fresh)
+      suppressScrollOnCurrent = true
+      syncCurrent()
+      suppressScrollOnCurrent = false
+      return
+    }
+
+    // Same folder changed in the middle/top (e.g. new mail arrived during sync).
+    const atTop = list.contentY <= list.originY + 2
+    const savedY = list.contentY
+    let anchorId = ""
+    let anchorDelta = 0
+    if (!atTop && messageModel.count > 0) {
+      let anchorIdx = list.indexAt(list.contentX + 8, list.contentY + 8)
+      if (anchorIdx < 0)
+        anchorIdx = Math.max(0, Math.min(messageModel.count - 1,
+                                         Math.floor((list.contentY - list.originY) / 64)))
+      anchorId = messageModel.get(anchorIdx).messageId
+      anchorDelta = (list.originY + anchorIdx * 64) - list.contentY
+    }
+
+    allRows = []
+    modelIndexOfRow = []
+    const shown = []
+    const shownIndexById = {}
+    for (let i = 0; i < messages.length; ++i) {
+      const entry = buildEntry(messages[i], i)
+      allRows.push(entry)
+      if (matches(entry)) {
+        modelIndexOfRow[entry.row] = shown.length
+        shownIndexById[entry.messageId] = shown.length
+        shown.push(modelRow(entry))
+      }
+    }
+    diffModel(shown)
+
+    suppressScrollOnCurrent = true
     syncCurrent()
+    suppressScrollOnCurrent = false
+
+    if (atTop) {
+      list.contentY = list.originY
+    } else if (anchorId.length > 0 && shownIndexById[anchorId] !== undefined) {
+      const maxY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+      list.contentY = Math.max(list.originY,
+                               Math.min(maxY, list.originY + shownIndexById[anchorId] * 64 - anchorDelta))
+    } else {
+      const maxY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+      list.contentY = Math.max(list.originY, Math.min(maxY, savedY))
+    }
   }
 
   // The search changed: list the cached entries again.
@@ -372,7 +497,7 @@ Item {
         onContentYChanged: pane.maybeLoadMore()
         onCountChanged: Qt.callLater(pane.maybeLoadMore)
         onCurrentIndexChanged: {
-          if (currentIndex < 0)
+          if (currentIndex < 0 || pane.suppressScrollOnCurrent)
             return
           const item = itemAtIndex(currentIndex)
           if (item)

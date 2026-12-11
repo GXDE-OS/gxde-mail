@@ -975,14 +975,29 @@ void MailController::StartLoad() {
               StartLoad();
             }
           });
+  QString active_account_id;
+  if (account_index_ >= 0 &&
+      account_index_ < static_cast<int>(account_entries_.size())) {
+    active_account_id = account_entries_[account_index_].info.id;
+  }
+  const QString active_label_id =
+      label_index_ >= 0 && label_index_ < labels_.size()
+          ? labels_[label_index_].toMap().value(QStringLiteral("id")).toString()
+          : QString();
+  const int active_limit =
+      std::max(kMaxMessagesPerLabel, static_cast<int>(messages_.size()));
+
   load_future_ = QtConcurrent::run(&MailController::LoadEntries, cancel_,
-                                   report);
+                                   report, active_account_id, active_label_id,
+                                   active_limit);
   watcher->setFuture(load_future_);
 }
 
 std::vector<MailController::AccountEntry> MailController::LoadEntries(
     std::shared_ptr<std::atomic_bool> cancel,
-    const std::function<void(const QString&)>& report) {
+    const std::function<void(const QString&)>& report,
+    const QString& active_account_id, const QString& active_label_id,
+    int active_limit) {
   std::vector<AccountEntry> entries;
 
   report(tr("Fetching GOA accounts…"));
@@ -1018,8 +1033,13 @@ std::vector<MailController::AccountEntry> MailController::LoadEntries(
         QStringLiteral("/edgehill.db"));
     QString labels_error;
     if (synced) {
+      const int limit =
+          (!active_account_id.isEmpty() && info.id == active_account_id)
+              ? active_limit
+              : 0;
       entry.labels = mailsync_handler.FetchLabelsWithMessages(
-          info, kMaxMessagesPerLabel, &labels_error);
+          info, kMaxMessagesPerLabel, &labels_error,
+          limit > 0 ? active_label_id : QString(), limit);
     }
     if (!labels_error.isEmpty() && entry.sync_error.isEmpty()) {
       entry.sync_error = labels_error;
@@ -1045,6 +1065,12 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
   const QString message_id =
       string_at(messages_, message_index_, QStringLiteral("id"));
   const bool first_load = account_entries_.empty();
+  const int old_account_index = account_index_;
+  const int old_label_index = label_index_;
+  const int old_message_index = message_index_;
+  const QVariantList prev_accounts = accounts_;
+  const QVariantList prev_labels = labels_;
+  const QVariantList prev_messages = messages_;
 
   account_entries_ = std::move(entries);
   system_avatar_ = account_entries_.empty()
@@ -1096,8 +1122,6 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
 
   // Message: the same one; on the first load, the newest.
   messages_.clear();
-  ++messages_generation_;
-  const int old_message_index = message_index_;
   message_index_ = -1;
   if (label_index_ >= 0) {
     const auto& label = account_entries_[account_index_].labels[label_index_];
@@ -1108,20 +1132,45 @@ void MailController::ApplyEntries(std::vector<AccountEntry> entries) {
       }
     }
   }
+  const bool same_folder =
+      !first_load && !account_id.isEmpty() && account_index_ >= 0 &&
+      account_entries_[account_index_].info.id == account_id &&
+      !label_id.isEmpty() && label_index_ >= 0 &&
+      account_entries_[account_index_].labels[label_index_].id == label_id;
+  if (!same_folder) {
+    ++messages_generation_;
+  }
   const bool same_message = message_index_ >= 0;
   if (!same_message && (first_load || old_message_index < 0) &&
       !messages_.isEmpty()) {
     message_index_ = 0;
   }
 
+  const bool accounts_changed = first_load || (accounts_ != prev_accounts);
+  const bool labels_changed = first_load || (labels_ != prev_labels);
+  const bool messages_changed =
+      !same_folder || (messages_ != prev_messages);
+
   SetStatus(first_error.isEmpty() ? tr("Ready") : first_error);
   SetBusy(false);
-  emit accountsChanged();
-  emit accountIndexChanged();
-  emit labelsChanged();
-  emit labelIndexChanged();
-  emit messagesChanged();
-  emit messageIndexChanged();
+  if (accounts_changed) {
+    emit accountsChanged();
+  }
+  if (first_load || account_index_ != old_account_index) {
+    emit accountIndexChanged();
+  }
+  if (labels_changed) {
+    emit labelsChanged();
+  }
+  if (first_load || label_index_ != old_label_index) {
+    emit labelIndexChanged();
+  }
+  if (messages_changed) {
+    emit messagesChanged();
+  }
+  if (first_load || message_index_ != old_message_index) {
+    emit messageIndexChanged();
+  }
   if (!std::exchange(loaded_, true)) {
     emit loadedChanged();
   }

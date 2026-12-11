@@ -128,7 +128,8 @@ class MailsyncHandler {
    */
   std::vector<MailsyncLabel> FetchLabelsWithMessages(
       const models::AccountInfo& account, int max_messages_per_label,
-      QString* error);
+      QString* error, const QString& active_label_id = {},
+      int active_label_limit = 0);
 
   /**
    * @brief Loads one page of messages for a label.

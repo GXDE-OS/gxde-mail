@@ -169,7 +169,7 @@ QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
     query.prepare(
         QStringLiteral("SELECT m.data FROM Message m "
                        "WHERE json_extract(m.data, '$.unread') = 1 "
-                       "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+                       "ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"));
     query.addBindValue(limit);
     query.addBindValue(offset);
   } else if (label.source == QStringLiteral("folder")) {
@@ -178,7 +178,7 @@ QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
                        "JOIN MessageFolder mf ON mf.messageId = m.id "
                        "WHERE mf.folderId = ? "
                        "GROUP BY m.id "
-                       "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+                       "ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"));
     query.addBindValue(label.id);
     query.addBindValue(limit);
     query.addBindValue(offset);
@@ -190,7 +190,7 @@ QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
                          "WHERE EXISTS (SELECT 1 FROM "
                          "json_each(json_extract(m.data, '$.labels')) j "
                          "WHERE j.value = ?) "
-                         "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+                         "ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"));
       query.addBindValue(flag);
     } else {
       query.prepare(
@@ -199,7 +199,7 @@ QSqlQuery CreateMessagePageQuery(QSqlDatabase& database,
                          "JOIN json_each(mf.remoteXGMLabels) j "
                          "WHERE j.value = ? "
                          "GROUP BY m.id "
-                         "ORDER BY m.date DESC LIMIT ? OFFSET ?"));
+                         "ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?"));
       query.addBindValue(label.path);
     }
     query.addBindValue(limit);
@@ -696,10 +696,18 @@ QString TaskErrorText(const QJsonObject& error) {
 /**
  * @brief Reads labels and their newest messages from the MailSync database.
  */
-std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
-                                                  const QString& account_id,
-                                                  int max_messages_per_label,
-                                                  QString* error) {
+std::vector<MailsyncLabel> LoadLabelsFromDatabase(
+    const QString& config_dir, const QString& account_id,
+    int max_messages_per_label, const QString& active_label_id,
+    int active_label_limit, QString* error) {
+  const auto limit_for = [&](const QString& id) {
+    const int base = max_messages_per_label > 0 ? max_messages_per_label : -1;
+    if (base > 0 && !active_label_id.isEmpty() && id == active_label_id &&
+        active_label_limit > base) {
+      return active_label_limit;
+    }
+    return base;
+  };
   std::vector<MailsyncLabel> result;
   const QString database_path = config_dir + QStringLiteral("/edgehill.db");
   if (!QFileInfo::exists(database_path)) {
@@ -741,27 +749,8 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
           }
 
           const QString flag = FlagForRole(label.role);
-          QSqlQuery message_query(database);
-          if (!flag.isEmpty()) {
-            message_query.prepare(
-                QStringLiteral("SELECT m.data FROM Message m "
-                               "WHERE EXISTS (SELECT 1 FROM "
-                               "json_each(json_extract(m.data, '$.labels')) j "
-                               "WHERE j.value = ?) "
-                               "ORDER BY m.date DESC LIMIT ?"));
-            message_query.addBindValue(flag);
-          } else {
-            message_query.prepare(
-                QStringLiteral("SELECT m.data FROM Message m "
-                               "JOIN MessageFolder mf ON mf.messageId = m.id "
-                               "JOIN json_each(mf.remoteXGMLabels) j "
-                               "WHERE j.value = ? "
-                               "GROUP BY m.id "
-                               "ORDER BY m.date DESC LIMIT ?"));
-            message_query.addBindValue(label.path);
-          }
-          message_query.addBindValue(
-              max_messages_per_label > 0 ? max_messages_per_label : -1);
+          QSqlQuery message_query = CreateMessagePageQuery(
+              database, label, limit_for(label.id), 0);
           if (!message_query.exec()) {
             continue;
           }
@@ -812,16 +801,8 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
             continue;
           }
 
-          QSqlQuery message_query(database);
-          message_query.prepare(
-              QStringLiteral("SELECT m.data FROM Message m "
-                             "JOIN MessageFolder mf ON mf.messageId = m.id "
-                             "WHERE mf.folderId = ? "
-                             "GROUP BY m.id "
-                             "ORDER BY m.date DESC LIMIT ?"));
-          message_query.addBindValue(label.id);
-          message_query.addBindValue(
-              max_messages_per_label > 0 ? max_messages_per_label : -1);
+          QSqlQuery message_query = CreateMessagePageQuery(
+              database, label, limit_for(label.id), 0);
           if (message_query.exec()) {
             while (message_query.next()) {
               const QJsonObject model =
@@ -851,13 +832,8 @@ std::vector<MailsyncLabel> LoadLabelsFromDatabase(const QString& config_dir,
       unread.path = QStringLiteral("Unread");
       unread.role = QStringLiteral("unread");
       unread.source = QStringLiteral("unread");
-      QSqlQuery unread_messages(database);
-      unread_messages.prepare(
-          QStringLiteral("SELECT m.data FROM Message m "
-                         "WHERE json_extract(m.data, '$.unread') = 1 "
-                         "ORDER BY m.date DESC LIMIT ?"));
-      unread_messages.addBindValue(
-          max_messages_per_label > 0 ? max_messages_per_label : -1);
+      QSqlQuery unread_messages = CreateMessagePageQuery(
+          database, unread, limit_for(unread.id), 0);
       if (unread_messages.exec()) {
         while (unread_messages.next()) {
           const QJsonObject model =
@@ -982,7 +958,7 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
 
 std::vector<MailsyncLabel> MailsyncHandler::FetchLabelsWithMessages(
     const models::AccountInfo& account, int max_messages_per_label,
-    QString* error) {
+    QString* error, const QString& active_label_id, int active_label_limit) {
   if (error != nullptr) {
     error->clear();
   }
@@ -994,7 +970,7 @@ std::vector<MailsyncLabel> MailsyncHandler::FetchLabelsWithMessages(
     return {};
   }
   return LoadLabelsFromDatabase(config_dir, account.id, max_messages_per_label,
-                                error);
+                                active_label_id, active_label_limit, error);
 }
 
 std::vector<MailsyncContact> MailsyncHandler::FetchContacts(
