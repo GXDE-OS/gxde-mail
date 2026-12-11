@@ -1,4 +1,56 @@
+2026-12-11  CharOfString  <root@charofstring.cc>
+
+	* res/qml/components/MessagePane.qml,
+	src/mail_controller/mail_controller.cc,
+	src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Show attachment
+	indicator icon in message list.
+
+	* res/qml/components/, res/qml/main.qml,
+	res/translations/translation.conf,
+	src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h, src/utils/mailsync_handler/:
+	Show recipients in Sent list and full headers in reader.
+
+	* CMakeLists.txt, res/icons.qrc, res/qml/components/AccountsWindow.qml,
+	res/qml/main.qml, src/main.cc: Install PNG app icon and use PNG
+	fallback for windows.
+
+	* lib/mailspring_sync/MailSync/main.cpp,
+	res/qml/components/AccountEditor.qml,
+	res/translations/translation.conf,
+	src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Allow cancelling account
+	sign-in and avoid blocking on keyring.
+
+	* res/qml/components/MessagePane.qml,
+	src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Keep message list stable
+	during mail sync.
+
+	* res/qml/main.qml: Place theme options inline so menu never overflows
+	in fullscreen.
+
+	* res/qml/components/ReaderPane.qml, res/translations/translation.conf,
+	src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/utils/mailsync_handler/mailsync_handler.cc,
+	src/utils/mailsync_handler/mailsync_handler.h: Display message
+	attachments and allow opening or saving.
+
+	* res/qml/components/, src/mail_controller/mail_controller.cc,
+	src/mail_controller/mail_controller.h,
+	src/mail_editor/message_editor.cc, src/mail_editor/message_editor.h,
+	src/main.cc, src/utils/mailsync_handler/: Support pasting images and
+	rendering cid inline images.
+
 2026-11-30  CharOfString  <root@charofstring.cc>
+
+	* ChangeLog, arch/PKGBUILD, debian/changelog: 1.0.2-2.
 
 	* res/qml/components/AccountEditor.qml,
 	res/qml/components/AccountsWindow.qml,

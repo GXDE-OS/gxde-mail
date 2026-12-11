@@ -1,3 +1,16 @@
+gxde-mail (1.0.3-1) UNRELEASED; urgency=medium
+
+  * Support pasting and inserting inline images and render cid images in reader.
+  * Display message attachments in reader with open and Save As actions.
+  * Inline theme menu options so the menu never overflows in fullscreen.
+  * Keep message list scroll position and loaded pages stable during mail sync.
+  * Allow cancelling account sign-in, shorten connection timeouts, and avoid blocking on keyring unlock.
+  * Install PNG app icon and use PNG fallback for desktop and window icons.
+  * Show recipients in Sent/Drafts message list and From/To/Cc/Bcc headers in reader.
+  * Show attachment indicator icon in message list.
+
+ -- CharOfString <root@charofstring.cc>  Fri, 11 Dec 2026 13:56:00 -0600
+
 gxde-mail (1.0.2-2) UNRELEASED; urgency=medium
 
   * Make account manager be popped up if no account is configured.
