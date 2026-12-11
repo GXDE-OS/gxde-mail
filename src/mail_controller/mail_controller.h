@@ -81,6 +81,8 @@ class MailController : public QObject {
   Q_PROPERTY(bool bodyFetching READ bodyFetching NOTIFY selectedMessageChanged)
   Q_PROPERTY(
       bool bodyIsPlaintext READ bodyIsPlaintext NOTIFY selectedMessageChanged)
+  Q_PROPERTY(
+      QVariantList attachments READ attachments NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   // The accounts are known: the first load is done.
@@ -117,6 +119,7 @@ class MailController : public QObject {
   QUrl bodyUrl() const;
   bool bodyFetching() const;
   bool bodyIsPlaintext() const;
+  QVariantList attachments() const;
   QString status() const;
   bool busy() const;
   bool loaded() const;
@@ -229,6 +232,20 @@ class MailController : public QObject {
    * The map is empty when @p url is not an existing local file.
    */
   Q_INVOKABLE QVariantMap attachmentInfo(const QUrl& url) const;
+
+  /**
+   * @brief Opens a cached attachment of the selected message with the system's
+   *        default application.
+   */
+  Q_INVOKABLE bool openAttachment(const QString& path);
+
+  /**
+   * @brief Saves a cached attachment of the selected message to @p destination.
+   * @return Empty string on success, or an error message.
+   */
+  Q_INVOKABLE QString saveAttachment(const QString& path,
+                                     const QUrl& destination) const;
+  Q_INVOKABLE QUrl suggestedSaveUrl(const QString& filename) const;
 
   /**
    * @brief Queues a message to send from an account.

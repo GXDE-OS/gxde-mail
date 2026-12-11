@@ -27,6 +27,7 @@
 #include <QDnsLookup>
 #include <QDateTime>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -505,6 +506,33 @@ bool MailController::bodyFetching() const {
 
 bool MailController::bodyIsPlaintext() const { return body_.is_plaintext; }
 
+QVariantList MailController::attachments() const {
+  QVariantList result;
+  result.reserve(body_.attachments.size());
+  const QMimeDatabase db;
+  const QLocale locale;
+  for (const utils::MailsyncAttachment& attachment : body_.attachments) {
+    QMimeType mime = db.mimeTypeForName(attachment.content_type);
+    if (!mime.isValid() || mime.isDefault()) {
+      mime = db.mimeTypeForFile(attachment.filename,
+                                QMimeDatabase::MatchExtension);
+    }
+    QVariantMap item;
+    item.insert(QStringLiteral("id"), attachment.id);
+    item.insert(QStringLiteral("name"), attachment.filename);
+    item.insert(QStringLiteral("size"), attachment.size);
+    item.insert(QStringLiteral("sizeText"),
+                locale.formattedDataSize(attachment.size));
+    item.insert(QStringLiteral("contentType"), attachment.content_type);
+    item.insert(QStringLiteral("path"), attachment.path);
+    item.insert(QStringLiteral("downloaded"), !attachment.path.isEmpty());
+    item.insert(QStringLiteral("iconName"), mime.iconName());
+    item.insert(QStringLiteral("fallbackIconName"), mime.genericIconName());
+    result.append(item);
+  }
+  return result;
+}
+
 QString MailController::status() const { return status_; }
 
 bool MailController::busy() const { return busy_; }
@@ -862,6 +890,55 @@ QVariantMap MailController::attachmentInfo(const QUrl& url) const {
   result.insert(QStringLiteral("iconName"), type.iconName());
   result.insert(QStringLiteral("fallbackIconName"), type.genericIconName());
   return result;
+}
+
+bool MailController::openAttachment(const QString& path) {
+  if (path.isEmpty()) {
+    return false;
+  }
+  const bool owned = std::any_of(
+      body_.attachments.cbegin(), body_.attachments.cend(),
+      [&path](const utils::MailsyncAttachment& item) {
+        return item.path == path;
+      });
+  if (!owned || !QFileInfo(path).isFile()) {
+    return false;
+  }
+  return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+QString MailController::saveAttachment(const QString& path,
+                                       const QUrl& destination) const {
+  if (path.isEmpty() || !destination.isLocalFile()) {
+    return tr("Could not save the attachment.");
+  }
+  const bool owned = std::any_of(
+      body_.attachments.cbegin(), body_.attachments.cend(),
+      [&path](const utils::MailsyncAttachment& item) {
+        return item.path == path;
+      });
+  if (!owned || !QFileInfo(path).isFile()) {
+    return tr("The attachment is not cached on disk.");
+  }
+  const QString target = destination.toLocalFile();
+  if (QFileInfo::exists(target) && !QFile::remove(target)) {
+    return tr("Could not overwrite “%1”.").arg(QFileInfo(target).fileName());
+  }
+  if (!QFile::copy(path, target)) {
+    return tr("Could not save “%1”.").arg(QFileInfo(target).fileName());
+  }
+  return {};
+}
+
+QUrl MailController::suggestedSaveUrl(const QString& filename) const {
+  QString dir =
+      QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+  if (dir.isEmpty()) {
+    dir = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+  }
+  const QString base = QFileInfo(filename).fileName();
+  const QString name = base.isEmpty() ? QStringLiteral("attachment") : base;
+  return QUrl::fromLocalFile(dir + u'/' + name);
 }
 
 void MailController::StartLoad() {

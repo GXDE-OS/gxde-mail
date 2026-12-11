@@ -560,10 +560,32 @@ QString NormalizeContentId(QString cid) {
   return cid;
 }
 
-QList<MailsyncInlineImage> CachedInlineImages(const QString& config_dir,
-                                              const QJsonArray& files) {
+QString CachedFilePath(const QString& root, const QJsonObject& file) {
   static const QRegularExpression id_pattern(
       QStringLiteral(R"(\A[a-zA-Z0-9]{4,}\z)"));
+  const QString id = file.value(QStringLiteral("id")).toString();
+  if (root.isEmpty() || !id_pattern.match(id).hasMatch()) {
+    return {};
+  }
+  QString name = file.value(QStringLiteral("localFilename")).toString();
+  if (name.isEmpty()) {
+    name = AttachmentDiskName(file.value(QStringLiteral("filename")).toString());
+  }
+  if (name.isEmpty() || name == u'.' || name == QStringLiteral("..") ||
+      name.contains(u'/') || name.contains(u'\\') ||
+      name.contains(QChar::Null)) {
+    return {};
+  }
+  const QString dir = AttachmentDirectory(root, id);
+  const QFileInfo info(dir + u'/' + name);
+  if (info.isFile() && info.canonicalFilePath().startsWith(dir + u'/')) {
+    return info.filePath();
+  }
+  return {};
+}
+
+QList<MailsyncInlineImage> CachedInlineImages(const QString& config_dir,
+                                              const QJsonArray& files) {
   static const QRegularExpression mime_pattern(
       QStringLiteral(R"(\Aimage/[a-z0-9.+-]+\z)"));
   QList<MailsyncInlineImage> images;
@@ -576,33 +598,59 @@ QList<MailsyncInlineImage> CachedInlineImages(const QString& config_dir,
     const QJsonObject file = entry.toObject();
     const QString cid =
         NormalizeContentId(file.value(QStringLiteral("contentId")).toString());
-    const QString id = file.value(QStringLiteral("id")).toString();
     const QString mime_type =
         file.value(QStringLiteral("contentType"))
             .toString()
             .section(u';', 0, 0)
             .trimmed()
             .toLower();
-    if (cid.isEmpty() || !id_pattern.match(id).hasMatch() ||
-        !mime_pattern.match(mime_type).hasMatch()) {
+    if (cid.isEmpty() || !mime_pattern.match(mime_type).hasMatch()) {
       continue;
     }
-    QString name = file.value(QStringLiteral("localFilename")).toString();
-    if (name.isEmpty()) {
-      name =
-          AttachmentDiskName(file.value(QStringLiteral("filename")).toString());
-    }
-    if (name.contains(u'/') || name.contains(u'\\') ||
-        name.contains(QChar::Null)) {
-      continue;
-    }
-    const QString dir = AttachmentDirectory(root, id);
-    const QFileInfo info(dir + u'/' + name);
-    if (info.isFile() && info.canonicalFilePath().startsWith(dir + u'/')) {
-      images.append({cid, info.filePath(), mime_type.toLatin1()});
+    const QString path = CachedFilePath(root, file);
+    if (!path.isEmpty()) {
+      images.append({cid, path, mime_type.toLatin1()});
     }
   }
   return images;
+}
+
+QList<MailsyncAttachment> CachedAttachments(const QString& config_dir,
+                                            const QJsonArray& files,
+                                            const QString& body_html,
+                                            bool is_plaintext) {
+  QList<MailsyncAttachment> attachments;
+  const QString root =
+      QFileInfo(config_dir + QStringLiteral("/files")).canonicalFilePath();
+  for (const QJsonValue& entry : files) {
+    const QJsonObject file = entry.toObject();
+    const QString cid =
+        NormalizeContentId(file.value(QStringLiteral("contentId")).toString());
+    if (!cid.isEmpty() && !is_plaintext &&
+        body_html.contains(QStringLiteral("cid:") + cid, Qt::CaseInsensitive)) {
+      continue;
+    }
+    MailsyncAttachment attachment;
+    attachment.id = file.value(QStringLiteral("id")).toString();
+    attachment.filename = file.value(QStringLiteral("filename")).toString();
+    if (attachment.filename.isEmpty()) {
+      attachment.filename = QStringLiteral("Unnamed Attachment");
+    }
+    attachment.content_type =
+        file.value(QStringLiteral("contentType"))
+            .toString()
+            .section(u';', 0, 0)
+            .trimmed()
+            .toLower();
+    attachment.size = static_cast<qint64>(
+        file.value(QStringLiteral("size")).toDouble());
+    attachment.path = CachedFilePath(root, file);
+    if (attachment.size <= 0 && !attachment.path.isEmpty()) {
+      attachment.size = QFileInfo(attachment.path).size();
+    }
+    attachments.append(std::move(attachment));
+  }
+  return attachments;
 }
 
 /**
@@ -909,9 +957,13 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
         result.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
         result.is_plaintext = model.value(QStringLiteral("plaintext")).toBool();
         result.body = query.value(1).toString();
+        const QJsonArray files = model.value(QStringLiteral("files")).toArray();
         if (!result.is_plaintext && !result.body.isEmpty()) {
-          result.inline_images = CachedInlineImages(
-              config_dir, model.value(QStringLiteral("files")).toArray());
+          result.inline_images = CachedInlineImages(config_dir, files);
+        }
+        if (!result.body.isEmpty()) {
+          result.attachments = CachedAttachments(config_dir, files, result.body,
+                                                 result.is_plaintext);
         }
         if (result.body.isEmpty()) {
           if (error != nullptr) {

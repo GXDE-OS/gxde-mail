@@ -66,6 +66,14 @@ struct MailsyncInlineImage {
   QByteArray mime_type;
 };
 
+struct MailsyncAttachment {
+  QString id;
+  QString filename;
+  QString content_type;
+  qint64 size = 0;
+  QString path;
+};
+
 struct MailsyncBody {
   QString message_id;
   QString subject;
@@ -73,6 +81,7 @@ struct MailsyncBody {
   QString body;
   bool is_plaintext = false;
   QList<MailsyncInlineImage> inline_images;
+  QList<MailsyncAttachment> attachments;
 };
 
 struct MailsyncAddress {

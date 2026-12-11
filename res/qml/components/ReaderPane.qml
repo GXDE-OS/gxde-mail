@@ -23,6 +23,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Gxde
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtWebEngine
 
@@ -159,6 +160,111 @@ Item {
                                       : mailController.dateText
         font.pixelSize: 12
         color: MailStyle.tertiaryText
+      }
+    }
+
+    // Attachments of the selected message.
+    Flow {
+      Layout.fillWidth: true
+      Layout.leftMargin: 28
+      Layout.rightMargin: 24
+      Layout.topMargin: 2
+      Layout.bottomMargin: 12
+      visible: mailController.attachments.length > 0
+      spacing: 8
+
+      Repeater {
+        model: mailController.attachments
+
+        delegate: Rectangle {
+          id: attachmentChip
+
+          required property var modelData
+
+          width: Math.min(attachmentRow.implicitWidth + 16, 300)
+          height: 44
+          radius: 8
+          color: attachmentMouse.containsMouse && modelData.downloaded
+                 ? MailStyle.hover : MailStyle.field
+          border.width: 1
+          border.color: MailStyle.border
+          opacity: modelData.downloaded ? 1 : 0.6
+
+          MouseArea {
+            id: attachmentMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: modelData.downloaded ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: {
+              if (modelData.downloaded && !mailController.openAttachment(modelData.path)) {
+                attachmentErrorDialog.error = qsTr("Could not open “%1”.").arg(modelData.name)
+                attachmentErrorDialog.open()
+              }
+            }
+          }
+
+          RowLayout {
+            id: attachmentRow
+
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 6
+            spacing: 8
+
+            GXThemeIcon {
+              Layout.preferredWidth: 24
+              Layout.preferredHeight: 24
+              name: attachmentChip.modelData.iconName
+              fallbackName: attachmentChip.modelData.fallbackIconName || "text-x-generic"
+            }
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              Layout.maximumWidth: 200
+              spacing: 0
+
+              Label {
+                Layout.fillWidth: true
+                text: attachmentChip.modelData.name
+                font.pixelSize: 13
+                color: MailStyle.text
+                elide: Text.ElideMiddle
+                horizontalAlignment: Text.AlignLeft
+              }
+
+              Label {
+                Layout.fillWidth: true
+                text: attachmentChip.modelData.downloaded
+                      ? attachmentChip.modelData.sizeText
+                      : qsTr("Not cached")
+                font.pixelSize: 11
+                color: MailStyle.tertiaryText
+                horizontalAlignment: Text.AlignLeft
+              }
+            }
+
+            IconButton {
+              implicitWidth: 24
+              implicitHeight: 24
+              enabled: attachmentChip.modelData.downloaded
+              iconName: "document-save"
+              fallbackIconName: "folder-download"
+              iconSize: 14
+              toolTip: qsTr("Save As…")
+              onClicked: {
+                saveDialog.sourcePath = attachmentChip.modelData.path
+                saveDialog.selectedFile = mailController.suggestedSaveUrl(
+                    attachmentChip.modelData.name)
+                saveDialog.open()
+              }
+            }
+          }
+
+          ToolTip.visible: attachmentMouse.containsMouse
+          ToolTip.delay: 600
+          ToolTip.text: attachmentChip.modelData.name
+        }
       }
     }
 
@@ -323,6 +429,41 @@ Item {
     MenuItem {
       text: qsTr("Select All")
       onTriggered: bodyView.triggerWebAction(WebEngineView.SelectAll)
+    }
+  }
+
+  FileDialog {
+    id: saveDialog
+
+    property string sourcePath: ""
+
+    title: qsTr("Save Attachment")
+    fileMode: FileDialog.SaveFile
+    onAccepted: {
+      const error = mailController.saveAttachment(sourcePath, selectedFile)
+      if (error.length > 0) {
+        attachmentErrorDialog.error = error
+        attachmentErrorDialog.open()
+      }
+    }
+  }
+
+  Dialog {
+    id: attachmentErrorDialog
+
+    property string error
+
+    width: 400
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    title: qsTr("Attachment")
+    standardButtons: Dialog.Ok
+    Component.onCompleted: standardButton(Dialog.Ok).text = qsTr("OK")
+
+    contentItem: Label {
+      text: attachmentErrorDialog.error
+      wrapMode: Text.Wrap
+      horizontalAlignment: Text.AlignLeft
     }
   }
 }
