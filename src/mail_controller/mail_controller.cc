@@ -16,6 +16,7 @@
  * Exposes GOA accounts, labels, messages, and bodies to QML.
  */
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -27,6 +28,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
@@ -35,11 +37,15 @@
 #include <QMimeDatabase>
 #include <QPointer>
 #include <QProcess>
+#include <QQuickWebEngineProfile>
 #include <QStandardPaths>
 #include <QThread>
 #include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QWebEngineUrlRequestJob>
+#include <QWebEngineUrlScheme>
+#include <QWebEngineUrlSchemeHandler>
 #include <QtConcurrent/QtConcurrent>
 
 #include <algorithm>
@@ -66,6 +72,21 @@ constexpr qint64 kBodyTimeoutMs = 30 * 1000;
 constexpr int kReleaseAccountTimeoutMs = 10 * 1000;
 // Contacts offered when typing an address; the most used ones.
 constexpr int kMaxContacts = 5000;
+constexpr char kReaderScheme[] = "gxde-mail-reader";
+
+QString PlainTextBodyHtml(const QString& text) {
+  const QString prefix = QStringLiteral(
+      "<html><head>"
+      "<meta name=\"viewport\" content=\"width=device-width, "
+      "initial-scale=1\">"
+      "<style>"
+      "body{margin:16px;background:#ffffff;color:#1a1a1a;}"
+      "pre{white-space:pre-wrap;word-wrap:break-word;"
+      "font-family:sans-serif;font-size:14px;}"
+      "img{max-width:100%;height:auto;}"
+      "</style></head><body><pre dir=\"auto\">");
+  return prefix + text.toHtmlEscaped() + QStringLiteral("</pre></body></html>");
+}
 
 struct AccountSaveResult {
   bool saved = false;
@@ -97,6 +118,84 @@ QVariantMap ProviderToVariant(const utils::MailProvider& provider, bool known) {
 
 }  // namespace
 
+// Serve the active message and its own inline images through an isolated
+// origin. Passing the HTML through loadHtml would URL-encode it and hit
+// Chromium's URL size limit with large embedded images.
+class MailReaderSchemeHandler : public QWebEngineUrlSchemeHandler {
+ public:
+  MailReaderSchemeHandler() {
+    QQuickWebEngineProfile::defaultProfile()->installUrlSchemeHandler(
+        kReaderScheme, this);
+  }
+
+  ~MailReaderSchemeHandler() override {
+    QQuickWebEngineProfile::defaultProfile()->removeUrlSchemeHandler(this);
+  }
+
+  void SetBody(const utils::MailsyncBody& body) {
+    url_ = QUrl();
+    html_.clear();
+    images_ = body.inline_images;
+    if (body.body.isEmpty()) {
+      return;
+    }
+    url_.setScheme(QString::fromLatin1(kReaderScheme));
+    url_.setHost(QUuid::createUuid().toString(QUuid::Id128));
+    url_.setPath(QStringLiteral("/body"));
+    html_ = (body.is_plaintext
+                 ? PlainTextBodyHtml(body.body)
+                 : utils::MailsyncHandler::ResolveInlineImages(body, url_))
+                .toUtf8();
+  }
+
+  QUrl url() const { return url_; }
+
+  void requestStarted(QWebEngineUrlRequestJob* job) override {
+    const QUrl requested = job->requestUrl();
+    if (url_.isEmpty() || requested.host() != url_.host() ||
+        job->requestMethod() != "GET") {
+      job->fail(QWebEngineUrlRequestJob::RequestDenied);
+      return;
+    }
+    if (requested == url_) {
+      auto* buffer = new QBuffer(job);
+      buffer->setData(html_);
+      buffer->open(QIODevice::ReadOnly);
+      job->reply("text/html; charset=utf-8", buffer);
+      return;
+    }
+
+    const QUrl initiator = job->initiator();
+    const QString path = requested.path();
+    const QString prefix = QStringLiteral("/image/");
+    bool valid_index = false;
+    const qsizetype index = path.mid(prefix.size()).toLongLong(&valid_index);
+    if (initiator.scheme() == url_.scheme() && initiator.host() == url_.host() &&
+        path.startsWith(prefix) && valid_index && index >= 0 &&
+        index < images_.size()) {
+      const auto& image = images_.at(index);
+      auto* file = new QFile(image.path, job);
+      if (file->open(QIODevice::ReadOnly)) {
+        job->reply(image.mime_type, file);
+        return;
+      }
+      delete file;
+    }
+    job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+  }
+
+ private:
+  QUrl url_;
+  QByteArray html_;
+  QList<utils::MailsyncInlineImage> images_;
+};
+
+void MailController::RegisterReaderScheme() {
+  QWebEngineUrlScheme scheme(kReaderScheme);
+  scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
+  QWebEngineUrlScheme::registerScheme(scheme);
+}
+
 namespace {
 
 const char kGoaService[] = "org.gnome.OnlineAccounts";
@@ -111,7 +210,8 @@ QString OnlineAccountsProgram() {
 
 }  // namespace
 
-MailController::MailController(QObject* parent) : QObject(parent) {
+MailController::MailController(QObject* parent)
+    : QObject(parent), reader_(std::make_unique<MailReaderSchemeHandler>()) {
   online_accounts_timer_.setSingleShot(true);
   online_accounts_timer_.setInterval(800);
   connect(&online_accounts_timer_, &QTimer::timeout, this, [this]() {
@@ -397,29 +497,10 @@ qint64 MailController::date() const {
 
 QString MailController::body() const { return body_.body; }
 
+QUrl MailController::bodyUrl() const { return reader_->url(); }
+
 bool MailController::bodyFetching() const {
   return static_cast<bool>(body_cancel_);
-}
-
-QString MailController::bodyHtml() const {
-  if (body_.body.isEmpty()) {
-    return {};
-  }
-  if (body_.is_plaintext) {
-    const QString prefix = QStringLiteral(
-        "<html><head>"
-        "<meta name=\"viewport\" content=\"width=device-width, "
-        "initial-scale=1\">"
-        "<style>"
-        "body{margin:16px;background:#ffffff;color:#1a1a1a;}"
-        "pre{white-space:pre-wrap;word-wrap:break-word;"
-        "font-family:sans-serif;font-size:14px;}"
-        "img{max-width:100%;height:auto;}"
-        "</style></head><body><pre dir=\"auto\">");
-    return prefix + body_.body.toHtmlEscaped() +
-           QStringLiteral("</pre></body></html>");
-  }
-  return body_.body;
 }
 
 bool MailController::bodyIsPlaintext() const { return body_.is_plaintext; }
@@ -1000,7 +1081,7 @@ void MailController::RebuildLabels() {
 
   emit labelsChanged();
   emit messagesChanged();
-  emit selectedMessageChanged();
+  NotifySelectedMessageChanged();
   emit labelIndexChanged();
   emit messageIndexChanged();
 
@@ -1036,12 +1117,17 @@ void MailController::RebuildMessages() {
   }
 
   emit messagesChanged();
-  emit selectedMessageChanged();
+  NotifySelectedMessageChanged();
   emit messageIndexChanged();
 
   if (!messages_.isEmpty()) {
     setMessageIndex(0);
   }
+}
+
+void MailController::NotifySelectedMessageChanged() {
+  reader_->SetBody(body_);
+  emit selectedMessageChanged();
 }
 
 void MailController::LoadSelectedBody() {
@@ -1054,7 +1140,7 @@ void MailController::LoadSelectedBody() {
   if (account_index_ < 0 ||
       account_index_ >= static_cast<int>(account_entries_.size()) ||
       message_index_ < 0 || message_index_ >= messages_.size()) {
-    emit selectedMessageChanged();
+    NotifySelectedMessageChanged();
     return;
   }
 
@@ -1066,7 +1152,7 @@ void MailController::LoadSelectedBody() {
   QString error;
   body_ = mailsync_handler.FetchMessageBody(info, message_id, &error);
   if (error.isEmpty() && !body_.body.isEmpty()) {
-    emit selectedMessageChanged();
+    NotifySelectedMessageChanged();
     return;
   }
 
@@ -1075,7 +1161,7 @@ void MailController::LoadSelectedBody() {
   body_.from = message.value(QStringLiteral("from")).toString();
   body_.is_plaintext = true;
   FetchBody(info, message_id);
-  emit selectedMessageChanged();
+  NotifySelectedMessageChanged();
 }
 
 void MailController::FetchBody(const models::AccountInfo& info,
@@ -1106,7 +1192,7 @@ void MailController::FetchBody(const models::AccountInfo& info,
             } else {
               body_ = std::move(body);
             }
-            emit selectedMessageChanged();
+            NotifySelectedMessageChanged();
           });
   body_future_ = QtConcurrent::run([info, message_id, cancel, quit = cancel_]() {
     QElapsedTimer timer;

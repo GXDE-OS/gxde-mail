@@ -22,6 +22,7 @@
 #include <QCoreApplication>
 #include <QJsonObject>
 #include <QStringList>
+#include <QUrl>
 
 #include <vector>
 
@@ -59,12 +60,19 @@ struct MailsyncContact {
   int refs = 0;
 };
 
+struct MailsyncInlineImage {
+  QString content_id;
+  QString path;
+  QByteArray mime_type;
+};
+
 struct MailsyncBody {
   QString message_id;
   QString subject;
   QString from;
   QString body;
   bool is_plaintext = false;
+  QList<MailsyncInlineImage> inline_images;
 };
 
 struct MailsyncAddress {
@@ -208,6 +216,8 @@ class MailsyncHandler {
    * @brief Converts a cached HTML body to plain text for terminal display.
    */
   static QString BodyAsPlainText(const MailsyncBody& body);
+  static QString ResolveInlineImages(const MailsyncBody& body,
+                                     const QUrl& reader_url);
 
   /**
    * @brief Locates the mailsync executable.

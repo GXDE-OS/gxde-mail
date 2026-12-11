@@ -46,6 +46,8 @@ namespace gxde {
 namespace mail {
 namespace controllers {
 
+class MailReaderSchemeHandler;
+
 class MailController : public QObject {
   Q_OBJECT
   // What the sync daemon calls on the session bus.
@@ -74,7 +76,7 @@ class MailController : public QObject {
   // Seconds since the epoch; 0 when nothing is selected.
   Q_PROPERTY(qint64 date READ date NOTIFY selectedMessageChanged)
   Q_PROPERTY(QString body READ body NOTIFY selectedMessageChanged)
-  Q_PROPERTY(QString bodyHtml READ bodyHtml NOTIFY selectedMessageChanged)
+  Q_PROPERTY(QUrl bodyUrl READ bodyUrl NOTIFY selectedMessageChanged)
   // The body of the message shown is being downloaded.
   Q_PROPERTY(bool bodyFetching READ bodyFetching NOTIFY selectedMessageChanged)
   Q_PROPERTY(
@@ -95,6 +97,7 @@ class MailController : public QObject {
  public:
   explicit MailController(QObject* parent = nullptr);
   ~MailController() override;
+  static void RegisterReaderScheme();
 
   QVariantList accounts() const;
   QVariantList labels() const;
@@ -111,7 +114,7 @@ class MailController : public QObject {
   QString dateText() const;
   qint64 date() const;
   QString body() const;
-  QString bodyHtml() const;
+  QUrl bodyUrl() const;
   bool bodyFetching() const;
   bool bodyIsPlaintext() const;
   QString status() const;
@@ -377,6 +380,7 @@ class MailController : public QObject {
   void RebuildLabels();
   void RebuildMessages();
   void LoadSelectedBody();
+  void NotifySelectedMessageChanged();
   // The rest of LoadSelectedBody() when the body is not cached: the daemon
   // fetches it, and it is read once it is in the cache.
   void FetchBody(const models::AccountInfo& info, const QString& message_id);
@@ -417,6 +421,7 @@ class MailController : public QObject {
   int label_index_ = -1;
   int message_index_ = -1;
   utils::MailsyncBody body_;
+  std::unique_ptr<MailReaderSchemeHandler> reader_;
   QString status_;
   bool busy_ = false;
   bool loaded_ = false;

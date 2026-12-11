@@ -126,6 +126,7 @@ class MessageEditor : public QObject {
    *        down to fit a message.
    */
   Q_INVOKABLE void insertImage(const QUrl& url);
+  Q_INVOKABLE bool pasteImage();
 
   /**
    * @brief Puts the rich text @p html at the end of the message as its

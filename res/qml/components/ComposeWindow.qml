@@ -534,6 +534,10 @@ GXMainWindow {
                 id: body
 
                 textFormat: TextEdit.RichText
+                Keys.onPressed: function(event) {
+                  if (event.matches(StandardKey.Paste) && editor.pasteImage())
+                    event.accepted = true
+                }
                 wrapMode: TextEdit.Wrap
                 leftPadding: 16
                 rightPadding: 16

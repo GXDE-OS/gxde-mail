@@ -43,6 +43,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -377,33 +378,31 @@ QJsonArray AddressesToJson(const std::vector<MailsyncAddress>& addresses) {
   return result;
 }
 
-/**
- * @brief Copies a file to attach into MailSync's files directory, where the
- *        send task reads attachments (see MailUtils::pathForFile).
- * @param staged_dir Set to the directory made for the file, to remove later.
- * @return The File model for the draft, or an empty object with @p error set.
- */
-QJsonObject StageAttachment(const QString& config_dir, const QString& account_id,
-                            const QString& path, QString* staged_dir,
-                            QString* error) {
-  const QFileInfo info(path);
-  if (!info.isFile() || !info.isReadable()) {
-    *error = MailsyncHandler::tr("cannot read the attachment “%1”")
-                 .arg(info.fileName());
-    return {};
-  }
+// The files/<id[0:2]>/<id[2:4]>/<id> layout used by MailUtils::pathForFile.
+QString AttachmentDirectory(const QString& files_root, const QString& id) {
+  const QString lower = id.toLower();
+  return QStringLiteral("%1/%2/%3/%4")
+      .arg(files_root, lower.left(2), lower.mid(2, 2), lower);
+}
 
-  // Lower case hex, as MailSync lower-cases the ID for the directory names.
+QString AttachmentDiskName(QString name) {
+  static const QRegularExpression unsafe(QStringLiteral("[\\/:|?*><\"#]"));
+  return name.replace(unsafe, QStringLiteral("-"));
+}
+
+QJsonObject StageFile(const QString& config_dir, const QString& account_id,
+                      const QString& filename, const QString& mime_type,
+                      qint64 size,
+                      const std::function<bool(const QString&)>& write,
+                      QString* staged_dir, QString* error) {
   const QString id = QUuid::createUuid().toString(QUuid::Id128);
-  const QString dir = QStringLiteral("%1/files/%2/%3/%4")
-                          .arg(config_dir, id.left(2), id.mid(2, 2), id);
-  QString on_disk = info.fileName();
-  on_disk.replace(QRegularExpression(QStringLiteral("[\\/:|?*><\"#]")),
-                  QStringLiteral("-"));
-  if (!QDir().mkpath(dir) || !QFile::copy(path, dir + u'/' + on_disk)) {
+  const QString dir =
+      AttachmentDirectory(config_dir + QStringLiteral("/files"), id);
+  const QString on_disk = AttachmentDiskName(filename);
+  if (!QDir().mkpath(dir) || !write(dir + u'/' + on_disk)) {
     QDir(dir).removeRecursively();
     *error = MailsyncHandler::tr("could not prepare the attachment “%1”")
-                 .arg(info.fileName());
+                 .arg(filename);
     return {};
   }
   *staged_dir = dir;
@@ -413,70 +412,197 @@ QJsonObject StageAttachment(const QString& config_dir, const QString& account_id
   file.insert(QStringLiteral("aid"), account_id);
   file.insert(QStringLiteral("__cls"), QStringLiteral("File"));
   file.insert(QStringLiteral("v"), 0);
-  file.insert(QStringLiteral("filename"), info.fileName());
+  file.insert(QStringLiteral("filename"), filename);
   file.insert(QStringLiteral("localFilename"), on_disk);
-  file.insert(QStringLiteral("size"), info.size());
-  file.insert(QStringLiteral("contentType"),
-              QMimeDatabase().mimeTypeForFile(info).name());
+  file.insert(QStringLiteral("size"), size);
+  file.insert(QStringLiteral("contentType"), mime_type);
   return file;
 }
 
-/**
- * @brief Sends the signature images @p html shows along with the message, as
- *        inline parts it refers to by Content-ID.
- *
- * Other local images are dropped: nothing but the signature images leaves
- * this computer unasked, even should a pasted page refer to some other file.
- */
-bool InlineSignatureImages(const QString& config_dir, const QString& account_id,
-                           QString* html, QJsonArray* files,
-                           QStringList* staged_dirs, QString* error) {
-  static const QRegularExpression image(QStringLiteral(R"(<img\b[^>]*>)"),
-                                        QRegularExpression::CaseInsensitiveOption);
-  static const QRegularExpression source(
-      QStringLiteral(R"re(\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'))re"),
+QJsonObject StageAttachment(const QString& config_dir,
+                            const QString& account_id, const QString& path,
+                            QString* staged_dir, QString* error) {
+  const QFileInfo info(path);
+  if (!info.isFile() || !info.isReadable()) {
+    *error = MailsyncHandler::tr("cannot read the attachment “%1”")
+                 .arg(info.fileName());
+    return {};
+  }
+  return StageFile(
+      config_dir, account_id, info.fileName(),
+      QMimeDatabase().mimeTypeForFile(info).name(), info.size(),
+      [&path](const QString& destination) {
+        return QFile::copy(path, destination);
+      },
+      staged_dir, error);
+}
+
+// A null replacement keeps the source. An empty one removes the image.
+QString RewriteImageSources(
+    const QString& html,
+    const std::function<QString(const QString&)>& replacement) {
+  static const QRegularExpression image(
+      QStringLiteral(R"re(<img(?=[\s/>])(?:[^"'<>]++|"[^"]*"|'[^']*')*+>)re"),
       QRegularExpression::CaseInsensitiveOption);
-  QHash<QString, QString> content_ids;
+  static const QRegularExpression attribute(QStringLiteral(
+      R"re(\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?)re"));
   QString result;
   qsizetype copied_up_to = 0;
-  for (auto it = image.globalMatch(*html); it.hasNext();) {
+  for (auto it = image.globalMatch(html); it.hasNext();) {
     const QRegularExpressionMatch tag = it.next();
-    const QRegularExpressionMatch src = source.match(tag.captured());
-    QString url = src.hasMatch() ? src.captured(1) + src.captured(2) : QString();
-    url.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
-    const QUrl parsed(url);
-    if (!parsed.isLocalFile()) {
-      continue;
-    }
-    result += html->mid(copied_up_to, tag.capturedStart() - copied_up_to);
-    copied_up_to = tag.capturedEnd();
-    const QString path = parsed.toLocalFile();
-    if (!SignatureStore::IsSignatureImage(path)) {
-      continue;
-    }
-    QString content_id = content_ids.value(path);
-    if (content_id.isEmpty()) {
-      QString staged_dir;
-      QJsonObject file =
-          StageAttachment(config_dir, account_id, path, &staged_dir, error);
-      if (file.isEmpty()) {
-        return false;
+    const QString markup = tag.captured();
+    for (auto attrs = attribute.globalMatch(markup, 4); attrs.hasNext();) {
+      const QRegularExpressionMatch attr = attrs.next();
+      if (attr.capturedView(1).compare(u"src", Qt::CaseInsensitive) != 0) {
+        continue;
       }
-      staged_dirs->append(staged_dir);
-      content_id = QUuid::createUuid().toString(QUuid::Id128) +
-                   QStringLiteral("@gxde-mail");
-      file.insert(QStringLiteral("contentId"), content_id);
-      files->append(file);
-      content_ids.insert(path, content_id);
+      QString url = attr.captured(2) + attr.captured(3) + attr.captured(4);
+      url.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+      const QString updated = replacement(url);
+      if (!updated.isNull()) {
+        result += QStringView(html).mid(copied_up_to,
+                                        tag.capturedStart() - copied_up_to);
+        if (!updated.isEmpty()) {
+          QString rewritten = markup;
+          rewritten.replace(attr.capturedStart(), attr.capturedLength(),
+                            QStringLiteral(" src=\"%1\"").arg(updated));
+          result += rewritten;
+        }
+        copied_up_to = tag.capturedEnd();
+      }
+      break;
     }
-    QString rewritten = tag.captured();
-    rewritten.replace(src.capturedStart(), src.capturedLength(),
-                      QStringLiteral("src=\"cid:%1\"").arg(content_id));
-    result += rewritten;
   }
-  result += html->mid(copied_up_to);
-  *html = result;
-  return true;
+  if (copied_up_to == 0) {
+    return html;
+  }
+  result += QStringView(html).mid(copied_up_to);
+  return result;
+}
+
+// Attach embedded image data and managed signature files as MIME related parts.
+// A pasted page may refer to arbitrary local files. Drop those references.
+bool StageInlineImages(const QString& config_dir, const QString& account_id,
+                       QString* html, QJsonArray* files,
+                       QStringList* staged_dirs, QString* error) {
+  static const QRegularExpression data_image(
+      QStringLiteral(R"(\Adata:image/[\w.+-]+;base64,)"),
+      QRegularExpression::CaseInsensitiveOption);
+  QHash<QString, QString> content_ids;
+  bool staged = true;
+  *html = RewriteImageSources(*html, [&](const QString& url) -> QString {
+    if (!staged) {
+      return {};
+    }
+    const auto existing = content_ids.constFind(url);
+    if (existing != content_ids.cend()) {
+      return QStringLiteral("cid:") + *existing;
+    }
+
+    const auto data = data_image.match(url);
+    QString staged_dir;
+    QJsonObject file;
+    if (data.hasMatch()) {
+      const auto bytes = QByteArray::fromBase64Encoding(
+          QByteArray::fromPercentEncoding(
+              url.mid(data.capturedEnd()).toLatin1()),
+          QByteArray::AbortOnBase64DecodingErrors);
+      const QMimeType mime = QMimeDatabase().mimeTypeForData(bytes.decoded);
+      if (!bytes || !mime.name().startsWith(QStringLiteral("image/"))) {
+        *error = MailsyncHandler::tr("cannot read the attachment “%1”")
+                     .arg(QStringLiteral("image"));
+        staged = false;
+        return {};
+      }
+      const QString filename =
+          QStringLiteral("image.") + mime.preferredSuffix();
+      file = StageFile(
+          config_dir, account_id, filename, mime.name(), bytes.decoded.size(),
+          [&bytes](const QString& destination) {
+            QFile output(destination);
+            return output.open(QIODevice::WriteOnly) &&
+                   output.write(bytes.decoded) == bytes.decoded.size() &&
+                   output.flush();
+          },
+          &staged_dir, error);
+    } else {
+      const QUrl parsed(url);
+      if (!parsed.isLocalFile()) {
+        return {};
+      }
+      const QString path = parsed.toLocalFile();
+      if (!SignatureStore::IsSignatureImage(path)) {
+        return QStringLiteral("");
+      }
+      file = StageAttachment(config_dir, account_id, path, &staged_dir, error);
+    }
+    if (file.isEmpty()) {
+      staged = false;
+      return {};
+    }
+
+    staged_dirs->append(staged_dir);
+    const QString content_id = QUuid::createUuid().toString(QUuid::Id128) +
+                               QStringLiteral("@gxde-mail");
+    file.insert(QStringLiteral("contentId"), content_id);
+    files->append(file);
+    content_ids.insert(url, content_id);
+    return QStringLiteral("cid:") + content_id;
+  });
+  return staged;
+}
+
+QString NormalizeContentId(QString cid) {
+  cid = cid.trimmed();
+  if (cid.startsWith(u'<') && cid.endsWith(u'>') && cid.size() > 2) {
+    cid = cid.mid(1, cid.size() - 2);
+  }
+  return cid;
+}
+
+QList<MailsyncInlineImage> CachedInlineImages(const QString& config_dir,
+                                              const QJsonArray& files) {
+  static const QRegularExpression id_pattern(
+      QStringLiteral(R"(\A[a-zA-Z0-9]{4,}\z)"));
+  static const QRegularExpression mime_pattern(
+      QStringLiteral(R"(\Aimage/[a-z0-9.+-]+\z)"));
+  QList<MailsyncInlineImage> images;
+  const QString root =
+      QFileInfo(config_dir + QStringLiteral("/files")).canonicalFilePath();
+  if (root.isEmpty()) {
+    return images;
+  }
+  for (const QJsonValue& entry : files) {
+    const QJsonObject file = entry.toObject();
+    const QString cid =
+        NormalizeContentId(file.value(QStringLiteral("contentId")).toString());
+    const QString id = file.value(QStringLiteral("id")).toString();
+    const QString mime_type =
+        file.value(QStringLiteral("contentType"))
+            .toString()
+            .section(u';', 0, 0)
+            .trimmed()
+            .toLower();
+    if (cid.isEmpty() || !id_pattern.match(id).hasMatch() ||
+        !mime_pattern.match(mime_type).hasMatch()) {
+      continue;
+    }
+    QString name = file.value(QStringLiteral("localFilename")).toString();
+    if (name.isEmpty()) {
+      name =
+          AttachmentDiskName(file.value(QStringLiteral("filename")).toString());
+    }
+    if (name.contains(u'/') || name.contains(u'\\') ||
+        name.contains(QChar::Null)) {
+      continue;
+    }
+    const QString dir = AttachmentDirectory(root, id);
+    const QFileInfo info(dir + u'/' + name);
+    if (info.isFile() && info.canonicalFilePath().startsWith(dir + u'/')) {
+      images.append({cid, info.filePath(), mime_type.toLatin1()});
+    }
+  }
+  return images;
 }
 
 /**
@@ -783,6 +909,10 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
         result.from = FormatFrom(model.value(QStringLiteral("from")).toArray());
         result.is_plaintext = model.value(QStringLiteral("plaintext")).toBool();
         result.body = query.value(1).toString();
+        if (!result.is_plaintext && !result.body.isEmpty()) {
+          result.inline_images = CachedInlineImages(
+              config_dir, model.value(QStringLiteral("files")).toArray());
+        }
         if (result.body.isEmpty()) {
           if (error != nullptr) {
             *error = MailsyncHandler::tr("message body is not cached yet");
@@ -1092,6 +1222,31 @@ MailsyncTestResult MailsyncHandler::TestAccountBlocking(
   return result;
 }
 
+QString MailsyncHandler::ResolveInlineImages(const MailsyncBody& body,
+                                             const QUrl& reader_url) {
+  if (body.inline_images.isEmpty()) {
+    return body.body;
+  }
+  QHash<QString, QString> urls;
+  QHash<QString, QString> urls_lower;
+  for (qsizetype i = 0; i < body.inline_images.size(); ++i) {
+    QUrl url = reader_url;
+    url.setPath(QStringLiteral("/image/%1").arg(i));
+    const QString cid = body.inline_images.at(i).content_id;
+    urls.insert(cid, url.toString());
+    urls_lower.insert(cid.toLower(), url.toString());
+  }
+  return RewriteImageSources(body.body, [&urls, &urls_lower](const QString& source) {
+    if (!source.startsWith(QStringLiteral("cid:"), Qt::CaseInsensitive)) {
+      return QString();
+    }
+    const QString cid = NormalizeContentId(
+        QUrl::fromPercentEncoding(source.mid(4).toUtf8()));
+    const QString exact = urls.value(cid);
+    return exact.isEmpty() ? urls_lower.value(cid.toLower()) : exact;
+  });
+}
+
 QString MailsyncHandler::BodyAsPlainText(const MailsyncBody& body) {
   if (body.is_plaintext) {
     return body.body;
@@ -1162,8 +1317,8 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
     files.append(file);
   }
   QString body = message.html;
-  if (!InlineSignatureImages(config_dir, account.id, &body, &files, staged_dirs,
-                             error)) {
+  if (!StageInlineImages(config_dir, account.id, &body, &files, staged_dirs,
+                         error)) {
     unstage();
     return {};
   }

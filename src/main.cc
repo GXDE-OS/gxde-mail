@@ -127,6 +127,7 @@ QIcon WindowIcon(const QString& theme_mail_icon) {
 
 int main(int argc, char* argv[]) {
   absl::InitializeLog();
+  gxde::mail::controllers::MailController::RegisterReaderScheme();
   QtWebEngineQuick::initialize();
   // The Wayland app ID, by which the dock finds res/gxde-mail.desktop and its
   // icon.  Before the application exists, so that Qt registers it with the

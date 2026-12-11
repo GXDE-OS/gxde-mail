@@ -16,7 +16,13 @@
  * Rich text formatting for the message body of the compose window.
  */
 
+#include <QBuffer>
+#include <QClipboard>
+#include <QFile>
+#include <QGuiApplication>
 #include <QImageReader>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -38,6 +44,21 @@ namespace {
 constexpr int kSignatureProperty = QTextFormat::UserProperty + 1;
 // Images wider than this are shown, and sent, at this width.
 constexpr int kMaxImageWidth = 480;
+
+QTextImageFormat MakeImageFormat(const QString& source, const QSize& size) {
+  QTextImageFormat image;
+  image.setName(source);
+  if (size.isValid() && size.width() > kMaxImageWidth) {
+    image.setWidth(kMaxImageWidth);
+    image.setHeight(size.height() * qreal(kMaxImageWidth) / size.width());
+  }
+  return image;
+}
+
+QString ImageDataUrl(const QByteArray& bytes, const QString& mime_type) {
+  return QStringLiteral("data:") + mime_type + QStringLiteral(";base64,") +
+         QString::fromLatin1(bytes.toBase64());
+}
 
 bool IsSignature(const QTextBlock& block) {
   return block.blockFormat().boolProperty(kSignatureProperty);
@@ -431,15 +452,54 @@ void MessageEditor::insertImage(const QUrl& url) {
   if (document() == nullptr || !url.isValid()) {
     return;
   }
-  QTextImageFormat image;
-  image.setName(url.toString());
-  const QSize size = QImageReader(url.toLocalFile()).size();
-  if (size.width() > kMaxImageWidth) {
-    image.setWidth(kMaxImageWidth);
-    image.setHeight(size.height() * kMaxImageWidth / size.width());
+  if (!url.isLocalFile()) {
+    Cursor().insertImage(MakeImageFormat(url.toString(), {}));
+    return;
   }
-  QTextCursor cursor = Cursor();
-  cursor.insertImage(image);
+  const QString path = url.toLocalFile();
+  const QSize size = QImageReader(path).size();
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return;
+  }
+  const QByteArray raw = file.readAll();
+  const QString mime = QMimeDatabase().mimeTypeForData(raw).name();
+  if (mime == QStringLiteral("image/png") ||
+      mime == QStringLiteral("image/jpeg") ||
+      mime == QStringLiteral("image/gif") ||
+      mime == QStringLiteral("image/webp")) {
+    Cursor().insertImage(MakeImageFormat(ImageDataUrl(raw, mime), size));
+    return;
+  }
+  const QImage bitmap(path);
+  QBuffer png;
+  if (bitmap.isNull() || !png.open(QIODevice::WriteOnly) ||
+      !bitmap.save(&png, "PNG")) {
+    return;
+  }
+  Cursor().insertImage(MakeImageFormat(
+      ImageDataUrl(png.data(), QStringLiteral("image/png")), bitmap.size()));
+}
+
+bool MessageEditor::pasteImage() {
+  const QClipboard* clipboard = QGuiApplication::clipboard();
+  const QMimeData* mime = clipboard->mimeData();
+  if (document() == nullptr || mime == nullptr || !mime->hasImage()) {
+    return false;
+  }
+  if (mime->hasHtml() &&
+      !mime->html().contains(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+    return false;
+  }
+  const QImage bitmap = clipboard->image();
+  QBuffer png;
+  if (bitmap.isNull() || !png.open(QIODevice::WriteOnly) ||
+      !bitmap.save(&png, "PNG")) {
+    return false;
+  }
+  Cursor().insertImage(MakeImageFormat(
+      ImageDataUrl(png.data(), QStringLiteral("image/png")), bitmap.size()));
+  return true;
 }
 
 void MessageEditor::setSignature(const QString& html) {

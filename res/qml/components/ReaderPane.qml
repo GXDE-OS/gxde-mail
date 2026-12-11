@@ -39,10 +39,6 @@ Item {
   // Hides the body for a moment; see the ExposureWatcher.
   property bool redrawingBody: false
 
-  function loadBody() {
-    bodyView.loadHtml(mailController.bodyHtml, "about:blank")
-  }
-
   // Links in mail open outside, in the browser or the mail program.
   function openLink(url) {
     const scheme = url.substring(0, url.indexOf(":")).toLowerCase()
@@ -61,14 +57,6 @@ Item {
 
     width: 1
     height: 1
-  }
-
-  Connections {
-    target: mailController
-
-    function onSelectedMessageChanged() {
-      pane.loadBody()
-    }
   }
 
   // Exposure watcher watches if window is back on sight. If yes, refresh Chromium.
@@ -192,7 +180,9 @@ Item {
         anchors.fill: parent
         anchors.margins: MailStyle.bodySheet ? 8 : 0
         backgroundColor: "#ffffff"
-        visible: mailController.bodyHtml.length > 0 && !pane.redrawingBody
+        readonly property bool hasBody: String(mailController.bodyUrl).length > 0
+        visible: hasBody && !pane.redrawingBody
+        url: hasBody ? mailController.bodyUrl : "about:blank"
         settings.javascriptEnabled: false
         settings.pluginsEnabled: false
         settings.localContentCanAccessRemoteUrls: false
@@ -217,13 +207,11 @@ Item {
           menuAnchor.y = point.y
           bodyMenu.popup(menuAnchor, 0, 0)
         }
-
-        Component.onCompleted: pane.loadBody()
       }
 
       ColumnLayout {
         anchors.centerIn: parent
-        visible: mailController.bodyHtml.length === 0
+        visible: !bodyView.hasBody
         spacing: 10
 
         // The body comes from the server; the icon breathes meanwhile.
