@@ -888,6 +888,7 @@ QVariantMap MailController::MessageToVariant(
   result.insert(QStringLiteral("bcc"), message.bcc);
   result.insert(QStringLiteral("subject"), message.subject);
   result.insert(QStringLiteral("date"), message.date);
+  result.insert(QStringLiteral("hasAttachments"), message.has_attachments);
   result.insert(
       QStringLiteral("dateText"),
       QDateTime::fromSecsSinceEpoch(message.date).toString(Qt::ISODate));

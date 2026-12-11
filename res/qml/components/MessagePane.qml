@@ -87,6 +87,7 @@ Item {
       senderEmail: address.email,
       recipientText: recipientText,
       date: message.date,
+      hasAttachments: Boolean(message.hasAttachments),
       labels: message.labels,
       folderIds: message.folderIds,
       haystack: (message.subject + "\n" + message.from + "\n"
@@ -103,7 +104,8 @@ Item {
       senderName: entry.senderName,
       senderEmail: entry.senderEmail,
       recipientText: entry.recipientText,
-      date: entry.date
+      date: entry.date,
+      hasAttachments: entry.hasAttachments
     }
   }
 
@@ -139,7 +141,8 @@ Item {
             || cur.senderName !== target.senderName
             || cur.senderEmail !== target.senderEmail
             || cur.recipientText !== target.recipientText
-            || cur.date !== target.date) {
+            || cur.date !== target.date
+            || cur.hasAttachments !== target.hasAttachments) {
           messageModel.set(i, target)
         }
         continue
@@ -197,7 +200,8 @@ Item {
         const recip = MailUtils.recipientSummary(m.to, m.cc, m.bcc)
         if (m.id !== r.messageId || m.subject !== r.subject
             || m.date !== r.date || addr.email !== r.senderEmail
-            || addr.name !== r.senderName || recip !== r.recipientText) {
+            || addr.name !== r.senderName || recip !== r.recipientText
+            || Boolean(m.hasAttachments) !== r.hasAttachments) {
           appendOnly = false
           break
         }
@@ -543,6 +547,7 @@ Item {
           required property string senderEmail
           required property string recipientText
           required property var date
+          required property bool hasAttachments
 
           readonly property bool selected: ListView.isCurrentItem
 
@@ -593,6 +598,14 @@ Item {
                 Behavior on color {
                   ColorAnimation { duration: 180 }
                 }
+              }
+
+              MailIcon {
+                Layout.preferredWidth: 13
+                Layout.preferredHeight: 13
+                visible: card.hasAttachments
+                name: "attachment"
+                color: card.selected ? MailStyle.accent : MailStyle.tertiaryText
               }
 
               Label {

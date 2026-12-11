@@ -128,6 +128,14 @@ QString FormatAddressList(const QJsonArray& addresses) {
   return parts.join(QStringLiteral(", "));
 }
 
+QString NormalizeContentId(QString cid) {
+  cid = cid.trimmed();
+  if (cid.startsWith(u'<') && cid.endsWith(u'>') && cid.size() > 2) {
+    cid = cid.mid(1, cid.size() - 2);
+  }
+  return cid;
+}
+
 /**
  * @brief Builds a @c MailsyncMessage from the JSON stored in the Message table.
  */
@@ -142,6 +150,17 @@ MailsyncMessage MessageFromJson(const QJsonObject& model) {
   const QJsonValue date = model.value(QStringLiteral("date"));
   message.date = date.isString() ? date.toString().toLongLong()
                                  : static_cast<qint64>(date.toDouble());
+  for (const QJsonValue& entry : model.value(QStringLiteral("files")).toArray()) {
+    const QJsonObject file = entry.toObject();
+    const QString cid =
+        NormalizeContentId(file.value(QStringLiteral("contentId")).toString());
+    const qint64 size =
+        static_cast<qint64>(file.value(QStringLiteral("size")).toDouble());
+    if (cid.isEmpty() || size > 12 * 1024) {
+      message.has_attachments = true;
+      break;
+    }
+  }
   for (const QJsonValue& label : model.value(QStringLiteral("labels")).toArray()) {
     message.labels.append(label.toString());
   }
@@ -572,14 +591,6 @@ bool StageInlineImages(const QString& config_dir, const QString& account_id,
     return QStringLiteral("cid:") + content_id;
   });
   return staged;
-}
-
-QString NormalizeContentId(QString cid) {
-  cid = cid.trimmed();
-  if (cid.startsWith(u'<') && cid.endsWith(u'>') && cid.size() > 2) {
-    cid = cid.mid(1, cid.size() - 2);
-  }
-  return cid;
 }
 
 QString CachedFilePath(const QString& root, const QJsonObject& file) {

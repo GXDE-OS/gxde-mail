@@ -42,6 +42,7 @@ struct MailsyncMessage {
   QString bcc;
   QString subject;
   qint64 date = 0;
+  bool has_attachments = false;
   // Gmail's labels on it, as X-GM-LABELS has them: the paths of the user's
   // labels, and \Inbox, \Important and the like.
   QStringList labels;
