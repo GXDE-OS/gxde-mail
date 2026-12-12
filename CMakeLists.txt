@@ -142,6 +142,8 @@ add_executable(gxde_mail
   src/utils/quit_watcher/quit_watcher.h
   src/utils/mailto/mailto.cc
   src/utils/mailto/mailto.h
+  src/utils/message_response/message_response.cc
+  src/utils/message_response/message_response.h
   src/utils/mail_icon_provider/mail_icon_provider.cc
   src/utils/mail_icon_provider/mail_icon_provider.h
   src/utils/mail_providers/mail_providers.cc

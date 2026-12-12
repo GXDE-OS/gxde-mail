@@ -58,6 +58,7 @@
 #include "src/utils/local_account_store/local_account_store.h"
 #include "src/utils/mail_providers/mail_providers.h"
 #include "src/utils/mailto/mailto.h"
+#include "src/utils/message_response/message_response.h"
 #include "src/mail_controller/mail_controller.h"
 
 namespace gxde {
@@ -119,9 +120,10 @@ QVariantMap ProviderToVariant(const utils::MailProvider& provider, bool known) {
 
 }  // namespace
 
-// Serve the active message and its own inline images through an isolated
-// origin. Passing the HTML through loadHtml would URL-encode it and hit
-// Chromium's URL size limit with large embedded images.
+// Serve the active message, and those quoted in the messages being written,
+// each with its own inline images through an isolated origin. Passing the HTML
+// through loadHtml would URL-encode it and hit Chromium's URL size limit with
+// large embedded images.
 class MailReaderSchemeHandler : public QWebEngineUrlSchemeHandler {
  public:
   MailReaderSchemeHandler() {
@@ -134,33 +136,38 @@ class MailReaderSchemeHandler : public QWebEngineUrlSchemeHandler {
   }
 
   void SetBody(const utils::MailsyncBody& body) {
-    url_ = QUrl();
-    html_.clear();
-    images_ = body.inline_images;
-    if (body.body.isEmpty()) {
-      return;
-    }
-    url_.setScheme(QString::fromLatin1(kReaderScheme));
-    url_.setHost(QUuid::createUuid().toString(QUuid::Id128));
-    url_.setPath(QStringLiteral("/body"));
-    html_ = (body.is_plaintext
-                 ? PlainTextBodyHtml(body.body)
-                 : utils::MailsyncHandler::ResolveInlineImages(body, url_))
-                .toUtf8();
+    RemovePage(url_);
+    url_ = body.body.isEmpty() ? QUrl() : AddPage(body);
   }
+
+  // Returns the URL of the page, which stays until RemovePage().
+  QUrl AddPage(const utils::MailsyncBody& body) {
+    QUrl url;
+    url.setScheme(QString::fromLatin1(kReaderScheme));
+    url.setHost(QUuid::createUuid().toString(QUuid::Id128));
+    url.setPath(QStringLiteral("/body"));
+    const QString html =
+        body.is_plaintext
+            ? PlainTextBodyHtml(body.body)
+            : utils::MailsyncHandler::ResolveInlineImages(body, url);
+    pages_.insert(url.host(), {url, html.toUtf8(), body.inline_images});
+    return url;
+  }
+
+  void RemovePage(const QUrl& url) { pages_.remove(url.host()); }
 
   QUrl url() const { return url_; }
 
   void requestStarted(QWebEngineUrlRequestJob* job) override {
     const QUrl requested = job->requestUrl();
-    if (url_.isEmpty() || requested.host() != url_.host() ||
-        job->requestMethod() != "GET") {
+    const auto page = pages_.constFind(requested.host());
+    if (page == pages_.cend() || job->requestMethod() != "GET") {
       job->fail(QWebEngineUrlRequestJob::RequestDenied);
       return;
     }
-    if (requested == url_) {
+    if (requested == page->url) {
       auto* buffer = new QBuffer(job);
-      buffer->setData(html_);
+      buffer->setData(page->html);
       buffer->open(QIODevice::ReadOnly);
       job->reply("text/html; charset=utf-8", buffer);
       return;
@@ -171,10 +178,10 @@ class MailReaderSchemeHandler : public QWebEngineUrlSchemeHandler {
     const QString prefix = QStringLiteral("/image/");
     bool valid_index = false;
     const qsizetype index = path.mid(prefix.size()).toLongLong(&valid_index);
-    if (initiator.scheme() == url_.scheme() && initiator.host() == url_.host() &&
-        path.startsWith(prefix) && valid_index && index >= 0 &&
-        index < images_.size()) {
-      const auto& image = images_.at(index);
+    if (initiator.scheme() == page->url.scheme() &&
+        initiator.host() == page->url.host() && path.startsWith(prefix) &&
+        valid_index && index >= 0 && index < page->images.size()) {
+      const auto& image = page->images.at(index);
       auto* file = new QFile(image.path, job);
       if (file->open(QIODevice::ReadOnly)) {
         job->reply(image.mime_type, file);
@@ -186,9 +193,16 @@ class MailReaderSchemeHandler : public QWebEngineUrlSchemeHandler {
   }
 
  private:
+  struct Page {
+    QUrl url;
+    QByteArray html;
+    QList<utils::MailsyncInlineImage> images;
+  };
+
+  // By the host of their URLs.
+  QHash<QString, Page> pages_;
+  // The active message's.
   QUrl url_;
-  QByteArray html_;
-  QList<utils::MailsyncInlineImage> images_;
 };
 
 void MailController::RegisterReaderScheme() {
@@ -545,6 +559,10 @@ QUrl MailController::bodyUrl() const { return reader_->url(); }
 
 bool MailController::bodyFetching() const {
   return static_cast<bool>(body_cancel_);
+}
+
+bool MailController::canRespond() const {
+  return message_index_ >= 0 && !bodyFetching();
 }
 
 bool MailController::bodyIsPlaintext() const { return body_.is_plaintext; }
@@ -1389,6 +1407,58 @@ void MailController::FetchBody(const models::AccountInfo& info,
   watcher->setFuture(body_future_);
 }
 
+QVariantMap MailController::respond(const QString& kind) {
+  if (!canRespond() || message_index_ >= messages_.size() ||
+      account_index_ < 0 ||
+      account_index_ >= static_cast<int>(account_entries_.size())) {
+    return {};
+  }
+  const bool forward = kind == QStringLiteral("forward");
+  const models::AccountInfo& info = account_entries_[account_index_].info;
+  // Read again: body_ holds an error where the body could not be fetched.
+  QString error;
+  const utils::MailsyncBody original = utils::MailsyncHandler().FetchMessageBody(
+      info,
+      messages_[message_index_].toMap().value(QStringLiteral("id")).toString(),
+      &error);
+  if (original.body.isEmpty() && (forward || original.from_addresses.empty())) {
+    qWarning().noquote() << "Could not answer the message:" << error;
+    emit changeFailed(forward ? tr("Could not forward the message")
+                              : tr("Could not reply to the message"),
+                      tr("It has not been downloaded yet."));
+    return {};
+  }
+
+  QVariantMap draft = utils::BuildResponse(
+      original,
+      forward                              ? utils::ResponseKind::kForward
+      : kind == QStringLiteral("replyAll") ? utils::ResponseKind::kReplyAll
+                                           : utils::ResponseKind::kReply,
+      info.email);
+  draft.insert(QStringLiteral("accountIndex"), account_index_);
+  QVariantList files;
+  for (const QString& path :
+       draft.value(QStringLiteral("attachments")).toStringList()) {
+    files.append(QUrl::fromLocalFile(path));
+  }
+  draft.insert(QStringLiteral("attachments"), files);
+  const QString quote = draft.value(QStringLiteral("quoteHtml")).toString();
+  if (!quote.isEmpty()) {
+    utils::MailsyncBody page;
+    page.body = utils::QuotePage(quote);
+    page.inline_images = original.inline_images;
+    draft.insert(QStringLiteral("quoteUrl"), reader_->AddPage(page));
+  }
+  return draft;
+}
+
+void MailController::releaseQuote(const QUrl& url) {
+  // Not the page of the message shown.
+  if (url != reader_->url()) {
+    reader_->RemovePage(url);
+  }
+}
+
 QString MailController::send(int account_index, const QVariantMap& message) {
   if (account_index < 0 ||
       account_index >= static_cast<int>(account_entries_.size())) {
@@ -1402,8 +1472,17 @@ QString MailController::send(int account_index, const QVariantMap& message) {
   }
   json.insert(QStringLiteral("subject"),
               message.value(QStringLiteral("subject")).toString());
-  json.insert(QStringLiteral("html"),
-              message.value(QStringLiteral("html")).toString());
+  json.insert(
+      QStringLiteral("html"),
+      utils::AppendQuote(message.value(QStringLiteral("html")).toString(),
+                         message.value(QStringLiteral("quoteHtml")).toString()));
+  json.insert(QStringLiteral("inlineImages"),
+              QJsonArray::fromVariantList(
+                  message.value(QStringLiteral("inlineImages")).toList()));
+  for (const char* key : {"replyToMessageId", "forwardedMessageId"}) {
+    json.insert(QString::fromLatin1(key),
+                message.value(QString::fromLatin1(key)).toString());
+  }
   QJsonArray attachments;
   for (const QVariant& path :
        message.value(QStringLiteral("attachments")).toList()) {

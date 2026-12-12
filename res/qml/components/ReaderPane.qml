@@ -40,6 +40,9 @@ Item {
   // Hides the body for a moment; see the ExposureWatcher.
   property bool redrawingBody: false
 
+  // The message is to be answered; kind as MailController.respond() takes it.
+  signal respondRequested(string kind)
+
   // Links in mail open outside, in the browser or the mail program.
   function openLink(url) {
     const scheme = url.substring(0, url.indexOf(":")).toLowerCase()
@@ -86,8 +89,8 @@ Item {
 
         anchors.left: parent.left
         anchors.leftMargin: 28
-        anchors.right: parent.right
-        anchors.rightMargin: 20
+        anchors.right: actions.left
+        anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
         text: mailController.subject || qsTr("(No subject)")
         font.pixelSize: 16
@@ -103,6 +106,39 @@ Item {
         ToolTip.visible: subjectHover.hovered && truncated
         ToolTip.delay: 600
         ToolTip.text: text
+      }
+
+      Row {
+        id: actions
+
+        anchors.right: parent.right
+        anchors.rightMargin: 20
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 4
+
+        IconButton {
+          mailIcon: "reply"
+          iconSize: 18
+          enabled: mailController.canRespond
+          toolTip: qsTr("Reply") + " (Ctrl+R)"
+          onClicked: pane.respondRequested("reply")
+        }
+
+        IconButton {
+          mailIcon: "reply_all"
+          iconSize: 18
+          enabled: mailController.canRespond
+          toolTip: qsTr("Reply All") + " (Ctrl+Shift+R)"
+          onClicked: pane.respondRequested("replyAll")
+        }
+
+        IconButton {
+          mailIcon: "forward"
+          iconSize: 18
+          enabled: mailController.canRespond
+          toolTip: qsTr("Forward") + " (Ctrl+L)"
+          onClicked: pane.respondRequested("forward")
+        }
       }
     }
 

@@ -67,7 +67,9 @@ class SyncDaemon : public QObject, protected QDBusContext {
   Q_SCRIPTABLE void FetchBodies(const QString& account_id,
                                 const QStringList& ids);
   // @p message_json: to, cc and bcc as lists of {name, email}, subject, html,
-  // and attachments as a list of paths.  SendFinished tells how it went.
+  // and attachments as a list of paths; for one that answers another, also
+  // inlineImages as a list of {contentId, path, mimeType}, and
+  // replyToMessageId or forwardedMessageId.  SendFinished tells how it went.
   Q_SCRIPTABLE void Send(const QString& request_id, const QString& account_id,
                          const QString& message_json);
   // Changes the account's folders, labels or messages on the server:

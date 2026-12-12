@@ -128,6 +128,25 @@ QString FormatAddressList(const QJsonArray& addresses) {
   return parts.join(QStringLiteral(", "));
 }
 
+/**
+ * @brief Reads the addresses of a MailSync participant array; those without an
+ *        address are left out.
+ */
+std::vector<MailsyncAddress> AddressesFromModel(const QJsonValue& value) {
+  std::vector<MailsyncAddress> result;
+  for (const QJsonValue& entry : value.toArray()) {
+    const QJsonObject contact = entry.toObject();
+    MailsyncAddress address;
+    address.email =
+        contact.value(QStringLiteral("email")).toString().trimmed();
+    address.name = contact.value(QStringLiteral("name")).toString().trimmed();
+    if (address.email.contains(u'@')) {
+      result.push_back(std::move(address));
+    }
+  }
+  return result;
+}
+
 QString NormalizeContentId(QString cid) {
   cid = cid.trimmed();
   if (cid.startsWith(u'<') && cid.endsWith(u'>') && cid.size() > 2) {
@@ -521,9 +540,11 @@ QString RewriteImageSources(
   return result;
 }
 
-// Attach embedded image data and managed signature files as MIME related parts.
+// Attach embedded image data, managed signature files and the images of a
+// quoted message as MIME related parts.
 // A pasted page may refer to arbitrary local files. Drop those references.
 bool StageInlineImages(const QString& config_dir, const QString& account_id,
+                       const QList<MailsyncInlineImage>& quoted_images,
                        QString* html, QJsonArray* files,
                        QStringList* staged_dirs, QString* error) {
   static const QRegularExpression data_image(
@@ -566,6 +587,21 @@ bool StageInlineImages(const QString& config_dir, const QString& account_id,
                    output.flush();
           },
           &staged_dir, error);
+    } else if (url.startsWith(QStringLiteral("cid:"), Qt::CaseInsensitive)) {
+      const QString cid = NormalizeContentId(
+          QUrl::fromPercentEncoding(url.mid(4).toUtf8()));
+      const auto image = std::find_if(
+          quoted_images.cbegin(), quoted_images.cend(),
+          [&cid](const MailsyncInlineImage& candidate) {
+            return candidate.content_id.compare(cid, Qt::CaseInsensitive) == 0;
+          });
+      // An image that is gone is no reason not to send the message.
+      if (image == quoted_images.cend() ||
+          !QFileInfo(image->path).isReadable()) {
+        return {};
+      }
+      file = StageAttachment(config_dir, account_id, image->path, &staged_dir,
+                             error);
     } else {
       const QUrl parsed(url);
       if (!parsed.isLocalFile()) {
@@ -968,6 +1004,24 @@ MailsyncBody LoadMessageBodyFromDatabase(const QString& config_dir,
         result.cc = FormatAddressList(model.value(QStringLiteral("cc")).toArray());
         result.bcc =
             FormatAddressList(model.value(QStringLiteral("bcc")).toArray());
+        result.from_addresses =
+            AddressesFromModel(model.value(QStringLiteral("from")));
+        result.to_addresses =
+            AddressesFromModel(model.value(QStringLiteral("to")));
+        result.cc_addresses =
+            AddressesFromModel(model.value(QStringLiteral("cc")));
+        result.reply_to_addresses =
+            AddressesFromModel(model.value(QStringLiteral("replyTo")));
+        result.header_message_id =
+            model.value(QStringLiteral("hMsgId")).toString();
+        // What MailSync puts for a message without one.
+        if (result.header_message_id ==
+            QStringLiteral("no-header-message-id")) {
+          result.header_message_id.clear();
+        }
+        const QJsonValue date = model.value(QStringLiteral("date"));
+        result.date = date.isString() ? date.toString().toLongLong()
+                                      : static_cast<qint64>(date.toDouble());
         result.is_plaintext = model.value(QStringLiteral("plaintext")).toBool();
         result.body = query.value(1).toString();
         const QJsonArray files = model.value(QStringLiteral("files")).toArray();
@@ -1393,8 +1447,8 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
     files.append(file);
   }
   QString body = message.html;
-  if (!StageInlineImages(config_dir, account.id, &body, &files, staged_dirs,
-                         error)) {
+  if (!StageInlineImages(config_dir, account.id, message.inline_images, &body,
+                         &files, staged_dirs, error)) {
     unstage();
     return {};
   }
@@ -1429,6 +1483,13 @@ QJsonObject MailsyncHandler::BuildSendTask(const models::AccountInfo& account,
   draft.insert(QStringLiteral("cc"), AddressesToJson(message.cc));
   draft.insert(QStringLiteral("bcc"), AddressesToJson(message.bcc));
   draft.insert(QStringLiteral("replyTo"), QJsonArray());
+  // MailSync makes the In-Reply-To and References headers of them.
+  if (!message.reply_to_message_id.isEmpty()) {
+    draft.insert(QStringLiteral("rthMsgId"), message.reply_to_message_id);
+  }
+  if (!message.forwarded_message_id.isEmpty()) {
+    draft.insert(QStringLiteral("fwdMsgId"), message.forwarded_message_id);
+  }
   draft.insert(QStringLiteral("files"), files);
   draft.insert(QStringLiteral("metadata"), QJsonArray());
 

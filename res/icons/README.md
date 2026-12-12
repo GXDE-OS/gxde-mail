@@ -32,6 +32,7 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | `downloading_email.svg` | `cloud-down` | outline |
 | `draft.svg` | `pencil-ruler` | outline |
 | `font_color_base.svg` | `letter-a` | outline |
+| `forward.svg` | `arrow-forward-up` | outline |
 | `goa_connector.svg` | `plug-connected` | outline |
 | `google_account.svg` | `brand-google` | outline |
 | `important_email.svg` | `label-important` | outline |
@@ -43,6 +44,8 @@ as published. GXDE Mail colors them when it draws them, by replacing
 | `list_number.svg` | `list-numbers` | outline |
 | `mail_opened.svg` | `mail-opened` | outline |
 | `outlook_account.svg` | `brand-windows` | outline |
+| `reply.svg` | `arrow-back-up` | outline |
+| `reply_all.svg` | `arrow-back-up-double` | outline |
 | `search.svg` | `search` | outline |
 | `sent_email.svg` | `send` | outline |
 | `signature.svg` | `signature` | outline |

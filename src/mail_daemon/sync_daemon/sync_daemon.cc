@@ -215,6 +215,18 @@ void SyncDaemon::Send(const QString& request_id, const QString& account_id,
   for (const QJsonValue& path : json.value(QStringLiteral("attachments")).toArray()) {
     message.attachments.append(path.toString());
   }
+  for (const QJsonValue& entry :
+       json.value(QStringLiteral("inlineImages")).toArray()) {
+    const QJsonObject image = entry.toObject();
+    message.inline_images.append(
+        {image.value(QStringLiteral("contentId")).toString(),
+         image.value(QStringLiteral("path")).toString(),
+         image.value(QStringLiteral("mimeType")).toString().toLatin1()});
+  }
+  message.reply_to_message_id =
+      json.value(QStringLiteral("replyToMessageId")).toString();
+  message.forwarded_message_id =
+      json.value(QStringLiteral("forwardedMessageId")).toString();
   qInfo().noquote() << "Sending" << request_id << "from" << account_id;
   it->second->Send(request_id, message);
 }
