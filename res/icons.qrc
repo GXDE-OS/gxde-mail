@@ -21,6 +21,7 @@
     <file alias="tabler/downloading_email.svg">icons/tabler/downloading_email.svg</file>
     <file alias="tabler/draft.svg">icons/tabler/draft.svg</file>
     <file alias="tabler/font_color_base.svg">icons/tabler/font_color_base.svg</file>
+    <file alias="tabler/forward.svg">icons/tabler/forward.svg</file>
     <file alias="tabler/goa_connector.svg">icons/tabler/goa_connector.svg</file>
     <file alias="tabler/google_account.svg">icons/tabler/google_account.svg</file>
     <file alias="tabler/important_email.svg">icons/tabler/important_email.svg</file>
@@ -32,6 +33,8 @@
     <file alias="tabler/list_number.svg">icons/tabler/list_number.svg</file>
     <file alias="tabler/mail_opened.svg">icons/tabler/mail_opened.svg</file>
     <file alias="tabler/outlook_account.svg">icons/tabler/outlook_account.svg</file>
+    <file alias="tabler/reply.svg">icons/tabler/reply.svg</file>
+    <file alias="tabler/reply_all.svg">icons/tabler/reply_all.svg</file>
     <file alias="tabler/search.svg">icons/tabler/search.svg</file>
     <file alias="tabler/sent_email.svg">icons/tabler/sent_email.svg</file>
     <file alias="tabler/signature.svg">icons/tabler/signature.svg</file>

@@ -1,3 +1,9 @@
+gxde-mail (1.0.4-1) UNRELEASED; urgency=medium
+
+  * Support replying & forwarding.
+
+ -- CharOfString <root@charofstring.cc>  Mon, 14 Dec 2026 01:25:50 -0600
+
 gxde-mail (1.0.3-1) UNRELEASED; urgency=medium
 
   * Support pasting and inserting inline images and render cid images in reader.

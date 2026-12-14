@@ -42,6 +42,10 @@ Item {
   readonly property string filterText: searchField.text.trim().toLowerCase()
   readonly property alias count: messageModel.count
 
+  // The selected message is to be answered; kind as MailController.respond()
+  // takes it.
+  signal respondRequested(string kind)
+
   function focusList() {
     list.forceActiveFocus()
   }
@@ -345,11 +349,12 @@ Item {
     messageMenu.message = null
     messageMenu.message = allRows[row]
     // Labels are Gmail's; the other servers have folders alone.
-    const labelsShown = messageMenu.menuAt(0) === labelsMenu
+    const labelsAt = messageMenu.answerItems
+    const labelsShown = messageMenu.menuAt(labelsAt) === labelsMenu
     if (mailController.usesLabels && !labelsShown)
-      messageMenu.insertMenu(0, labelsMenu)
+      messageMenu.insertMenu(labelsAt, labelsMenu)
     else if (!mailController.usesLabels && labelsShown)
-      messageMenu.takeMenu(0)
+      messageMenu.takeMenu(labelsAt)
     popupAt(messageMenu, item, x, y)
   }
 
@@ -697,6 +702,29 @@ Item {
 
         // An entry of allRows.
         property var message: null
+        // The items before the labels: those that answer the message, which
+        // the click selected, and the line under them.
+        readonly property int answerItems: 4
+
+        MenuItem {
+          text: qsTr("Reply")
+          enabled: mailController.canRespond
+          onTriggered: pane.respondRequested("reply")
+        }
+
+        MenuItem {
+          text: qsTr("Reply All")
+          enabled: mailController.canRespond
+          onTriggered: pane.respondRequested("replyAll")
+        }
+
+        MenuItem {
+          text: qsTr("Forward")
+          enabled: mailController.canRespond
+          onTriggered: pane.respondRequested("forward")
+        }
+
+        MenuSeparator { }
 
         Menu {
           id: moveMenu

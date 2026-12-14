@@ -82,6 +82,8 @@ class MailController : public QObject {
   Q_PROPERTY(QUrl bodyUrl READ bodyUrl NOTIFY selectedMessageChanged)
   // The body of the message shown is being downloaded.
   Q_PROPERTY(bool bodyFetching READ bodyFetching NOTIFY selectedMessageChanged)
+  // The message shown can be replied to or forwarded; see respond().
+  Q_PROPERTY(bool canRespond READ canRespond NOTIFY selectedMessageChanged)
   Q_PROPERTY(
       bool bodyIsPlaintext READ bodyIsPlaintext NOTIFY selectedMessageChanged)
   Q_PROPERTY(
@@ -124,6 +126,7 @@ class MailController : public QObject {
   QString body() const;
   QUrl bodyUrl() const;
   bool bodyFetching() const;
+  bool canRespond() const;
   bool bodyIsPlaintext() const;
   QVariantList attachments() const;
   QString status() const;
@@ -254,10 +257,23 @@ class MailController : public QObject {
   Q_INVOKABLE QUrl suggestedSaveUrl(const QString& filename) const;
 
   /**
+   * @brief Starts the answer to the message shown.
+   *
+   * @param kind "reply", "replyAll" or "forward".
+   * @return What utils::BuildResponse() gives, with attachments as file URLs,
+   *         accountIndex, and quoteUrl, the page that shows the message
+   *         quoted until releaseQuote().  Empty when it cannot be answered.
+   */
+  Q_INVOKABLE QVariantMap respond(const QString& kind);
+  Q_INVOKABLE void releaseQuote(const QUrl& url);
+
+  /**
    * @brief Queues a message to send from an account.
    *
    * @p message holds to, cc and bcc (lists of maps with name and email),
-   * subject, html and attachments (local paths).  The sync daemon sends it,
+   * subject, html and attachments (local paths); one that answers another
+   * also quoteHtml, inlineImages, and replyToMessageId or
+   * forwardedMessageId, as respond() gives them.  The sync daemon sends it,
    * also when the window is closed meanwhile; sendFinished() tells how it
    * went.
    *

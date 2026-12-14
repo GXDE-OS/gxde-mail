@@ -61,6 +61,14 @@ GXMainWindow {
     return composer
   }
 
+  // Opens a window for the answer to the message shown: kind is "reply",
+  // "replyAll" or "forward".
+  function respond(kind) {
+    const draft = mailController.respond(kind)
+    if (draft.to !== undefined)
+      compose().respond(draft)
+  }
+
   // The accounts window; one at a time.
   property var accountsWindow: null
   property bool awaitingAccount: false
@@ -308,9 +316,28 @@ GXMainWindow {
   }
 
   Shortcut {
-    sequences: [StandardKey.Refresh, "Ctrl+R"]
+    // Not StandardKey.Refresh, which is Ctrl+R too on some desktops.
+    sequence: "F5"
     enabled: !mailController.busy
     onActivated: mailController.refresh()
+  }
+
+  Shortcut {
+    sequence: "Ctrl+R"
+    enabled: mailController.canRespond
+    onActivated: window.respond("reply")
+  }
+
+  Shortcut {
+    sequence: "Ctrl+Shift+R"
+    enabled: mailController.canRespond
+    onActivated: window.respond("replyAll")
+  }
+
+  Shortcut {
+    sequence: "Ctrl+L"
+    enabled: mailController.canRespond
+    onActivated: window.respond("forward")
   }
 
   Item {
@@ -400,11 +427,13 @@ GXMainWindow {
           folderTotal: mailController.labelIndex >= 0
                        && mailController.labelIndex < mailController.labels.length
                        ? mailController.labels[mailController.labelIndex].count : count
+          onRespondRequested: kind => window.respond(kind)
         }
 
         ReaderPane {
           SplitView.fillWidth: true
           SplitView.minimumWidth: 360
+          onRespondRequested: kind => window.respond(kind)
         }
       }
     }

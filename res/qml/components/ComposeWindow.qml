@@ -26,6 +26,7 @@ import QtQuick.Controls.Gxde
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtWebEngine
 
 import GxdeMail
 
@@ -53,6 +54,15 @@ GXMainWindow {
   property string signatureId: ""
   property bool signatureChosen: false
   readonly property bool sending: sendId.length > 0
+
+  // What the message answers, as MailController.respond() gives it; null for
+  // a message of its own.
+  property var response: null
+  readonly property bool hasQuote: response !== null && (response.quoteHtml || "").length > 0
+  property bool quoteIncluded: true
+  property bool quoteShown: false
+  // The answer as it was opened; one left like that is closed without asking.
+  property string untouched: ""
 
   readonly property bool hasContent: toField.count + ccField.count + bccField.count > 0
                                      || toField.editing || ccField.editing || bccField.editing
@@ -91,14 +101,35 @@ GXMainWindow {
     const paths = []
     for (let i = 0; i < attachments.count; ++i)
       paths.push(attachments.get(i).path)
+    const quoting = hasQuote && quoteIncluded
     return {
       to: toField.recipients(),
       cc: ccField.recipients(),
       bcc: bccField.recipients(),
       subject: subjectField.text.trim(),
       html: editor.html(),
-      attachments: paths
+      attachments: paths,
+      quoteHtml: quoting ? response.quoteHtml : "",
+      inlineImages: quoting ? response.inlineImages : [],
+      replyToMessageId: response ? response.replyToMessageId || "" : "",
+      forwardedMessageId: response ? response.forwardedMessageId || "" : ""
     }
+  }
+
+  // Everything but the text.
+  function envelope() {
+    const paths = []
+    for (let i = 0; i < attachments.count; ++i)
+      paths.push(attachments.get(i).path)
+    return JSON.stringify([toField.recipients(), ccField.recipients(), bccField.recipients(),
+                           subjectField.text, paths])
+  }
+
+  // Whether closing loses something the person wrote.
+  function hasChanges() {
+    if (!hasContent)
+      return false
+    return untouched.length === 0 || editor.hasText || envelope() !== untouched
   }
 
   // Checks the message, then sends it; forced skips the subject check.
@@ -130,7 +161,7 @@ GXMainWindow {
   }
 
   function discard() {
-    if (hasContent)
+    if (hasChanges())
       discardDialog.open()
     else
       close()
@@ -183,7 +214,7 @@ GXMainWindow {
     if (draft.bcc.length > 0)
       bccShown = true
     subjectField.text = draft.subject
-    editor.insertPlainText(draft.body)
+    editor.insertPlainText(draft.body || "")
 
     // Where the writing goes on.
     if (draft.to.length === 0)
@@ -194,9 +225,28 @@ GXMainWindow {
       body.forceActiveFocus()
   }
 
+  // Fills the window with an answer MailController.respond() started.
+  function respond(draft) {
+    response = draft
+    quoteShown = draft.forwardedMessageId !== undefined
+    if (accountIndex === draft.accountIndex)
+      useDefaultSignature()
+    // Also keeps the account when another one is selected in the main window.
+    accountIndex = draft.accountIndex
+    fill(draft)
+    addFiles(draft.attachments)
+    if (draft.missingAttachments > 0)
+      showNotice(qsTr("%n attachment(s) are not downloaded, and not included.", "",
+                      draft.missingAttachments), true)
+    // Writing goes on above the signature.
+    body.cursorPosition = 0
+    untouched = envelope()
+  }
+
   function useDefaultSignature() {
     if (!signatureChosen)
-      useSignature(account ? signatureManager.defaultSignature(account.id, false) : "")
+      useSignature(account ? signatureManager.defaultSignature(account.id, response !== null)
+                           : "")
   }
 
   width: 760
@@ -224,13 +274,17 @@ GXMainWindow {
     useDefaultSignature()
     toField.focusInput()
   }
+  Component.onDestruction: {
+    if (hasQuote)
+      mailController.releaseQuote(response.quoteUrl)
+  }
 
   onClosing: close => {
     if (sending) {
       close.accepted = false
       return
     }
-    if (hasContent && !finished) {
+    if (!finished && hasChanges()) {
       close.accepted = false
       discardDialog.open()
       return
@@ -557,6 +611,71 @@ GXMainWindow {
 
             SmoothScroller {
               flickable: bodyFlick
+            }
+          }
+
+          // The message answered, which goes under the text as it is.
+          RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 14
+            Layout.rightMargin: 14
+            Layout.bottomMargin: 8
+            visible: compose.hasQuote
+            spacing: 6
+
+            CheckBox {
+              text: qsTr("Include the original message")
+              checked: compose.quoteIncluded
+              onToggled: compose.quoteIncluded = checked
+            }
+
+            Item {
+              Layout.fillWidth: true
+            }
+
+            IconButton {
+              enabled: compose.quoteIncluded
+              text: compose.quoteShown ? qsTr("Hide Original") : qsTr("Show Original")
+              textColor: MailStyle.secondaryText
+              onClicked: compose.quoteShown = !compose.quoteShown
+            }
+          }
+
+          Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(compose.height * 0.22)
+            Layout.leftMargin: 14
+            Layout.rightMargin: 14
+            Layout.bottomMargin: 12
+            active: compose.hasQuote && compose.quoteIncluded && compose.quoteShown
+            visible: active
+
+            // Mail is written for a white page; see ReaderPane.
+            sourceComponent: Rectangle {
+              radius: 8
+              color: "#ffffff"
+              border.width: 1
+              border.color: MailStyle.border
+
+              WebEngineView {
+                anchors.fill: parent
+                anchors.margins: 4
+                backgroundColor: "#ffffff"
+                url: compose.response.quoteUrl
+                settings.javascriptEnabled: false
+                settings.pluginsEnabled: false
+                settings.localContentCanAccessRemoteUrls: false
+                settings.localContentCanAccessFileUrls: false
+
+                // It is there to be looked at.
+                onNavigationRequested: request => {
+                  if (String(request.url) === String(compose.response.quoteUrl))
+                    request.accept()
+                  else
+                    request.reject()
+                }
+                onContextMenuRequested: request => request.accepted = true
+              }
             }
           }
 

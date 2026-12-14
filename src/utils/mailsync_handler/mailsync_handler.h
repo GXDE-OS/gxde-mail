@@ -21,6 +21,7 @@
 
 #include <QCoreApplication>
 #include <QJsonObject>
+#include <QList>
 #include <QStringList>
 #include <QUrl>
 
@@ -66,6 +67,11 @@ struct MailsyncContact {
   int refs = 0;
 };
 
+struct MailsyncAddress {
+  QString name;
+  QString email;
+};
+
 struct MailsyncInlineImage {
   QString content_id;
   QString path;
@@ -87,15 +93,20 @@ struct MailsyncBody {
   QString to;
   QString cc;
   QString bcc;
+  // The addresses above one by one, for answering the message.
+  std::vector<MailsyncAddress> from_addresses;
+  std::vector<MailsyncAddress> to_addresses;
+  std::vector<MailsyncAddress> cc_addresses;
+  // Where its sender wants replies, when not at the From address.
+  std::vector<MailsyncAddress> reply_to_addresses;
+  // Its Message-ID, without the angle brackets; empty when it has none.
+  QString header_message_id;
+  // Seconds since the epoch.
+  qint64 date = 0;
   QString body;
   bool is_plaintext = false;
   QList<MailsyncInlineImage> inline_images;
   QList<MailsyncAttachment> attachments;
-};
-
-struct MailsyncAddress {
-  QString name;
-  QString email;
 };
 
 // A message to send.
@@ -107,6 +118,11 @@ struct MailsyncOutgoing {
   QString html;
   // Local paths of the files to attach.
   QStringList attachments;
+  // The images html refers to by cid:, those of a message it quotes.
+  QList<MailsyncInlineImage> inline_images;
+  // The Message-ID of the message this one replies to, or forwards.
+  QString reply_to_message_id;
+  QString forwarded_message_id;
 };
 
 // What signing in to an account's servers gave.
